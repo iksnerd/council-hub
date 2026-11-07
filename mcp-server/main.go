@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -17,6 +18,7 @@ import (
 
 	"council-hub/internal/council"
 	"council-hub/internal/handlers"
+	"council-hub/internal/tailnet"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -380,9 +382,32 @@ func main() {
 		health := healthHandlerOpts(cs, phoenixURL, reg.HTTPClient, authToken != "", hasTrusted)
 		// Same registry and same MCP handler on both listeners: one process, one
 		// database. Only the /mcp entry differs.
-		servers := []*http.Server{newHTTPServer(addr, buildMux(mcpEntry, health, reg))}
+
+		// Built-in Tailscale (off until the operator turns it on in the UI). The
+		// tailnet gets its own mux with only /mcp and /health: the localhost-only
+		// /api/ui/* and cluster routes must never be reachable from it. Callers on
+		// the tailnet are checked per request against their Tailscale identity
+		// (internal/tailnet/policy.go), not the bearer token.
+		tailnetMux := http.NewServeMux()
+		tailnetMux.Handle("/mcp", mcpHandler)
+		tailnetMux.Handle("/mcp/", mcpHandler)
+		tailnetMux.HandleFunc("/health", health)
+		tsDir := filepath.Join(filepath.Dir(dbPath), "tailscale")
+		tsManager := tailnet.NewManager(
+			tailnet.Store{Path: filepath.Join(tsDir, "config.json")},
+			tailnet.NewTSNetFactory(filepath.Join(tsDir, "state"), logger),
+			tailnetMux, logger)
+		tsManager.Start()
+		defer tsManager.Stop()
+		tailscaleUI := reg.UITailscaleHandler(tsManager)
+
+		mainMux := buildMux(mcpEntry, health, reg)
+		mainMux.HandleFunc("/api/ui/tailscale", tailscaleUI)
+		servers := []*http.Server{newHTTPServer(addr, mainMux)}
 		if hasTrusted {
-			servers = append(servers, newHTTPServer(trustedAddr, buildMux(mcpHandler, health, reg)))
+			trustedMux := buildMux(mcpHandler, health, reg)
+			trustedMux.HandleFunc("/api/ui/tailscale", tailscaleUI)
+			servers = append(servers, newHTTPServer(trustedAddr, trustedMux))
 		}
 
 		// Fail closed: bind everything before serving anything.
