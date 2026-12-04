@@ -83,7 +83,7 @@ For detailed diagrams of the system, distributed cluster topology, and knowledge
 ### 1. Start the Server
 
 ```bash
-docker run -d --name council-hub \
+docker run -d --name council-hub --restart always \
   -p 127.0.0.1:4000:4000 -p 127.0.0.1:3001:3001 \
   -v ~/.council-hub:/data \
   iksnerd/council-hub:latest
@@ -94,7 +94,7 @@ docker run -d --name council-hub \
 
 > **Exposure:** these commands publish the hub on this machine only (`127.0.0.1`). It has no authentication by default, so do not change `127.0.0.1:` to a bare port (or `0.0.0.0`) on a laptop or a shared network. To let other machines in, use step 5.
 
-> **First run:** you may see startup warnings about the default `RELEASE_COOKIE` and about IP detection. Both are harmless on a single node. On Docker Desktop, a bind mount (`-v ~/.council-hub:/data`) also logs a warning that SQLite is on a shared filesystem; it works, and it is what lets the optional channel plugin read the database. For a hub you depend on, a named volume (`-v council-data:/data`) avoids the warning.
+> **First run:** you may see startup warnings about the default `RELEASE_COOKIE` and about IP detection. Both are harmless on a single node, but clustering needs your own `RELEASE_COOKIE`: the server refuses to cluster on the default one (see [Clustering](#clustering)). The quick-start publishes no Erlang distribution ports (`4369`, `9000`). On Docker Desktop, a bind mount (`-v ~/.council-hub:/data`) also logs a warning that SQLite is on a shared filesystem; it works, and it is what lets the optional channel plugin read the database. For a hub you depend on, a named volume (`-v council-data:/data`) avoids the warning.
 
 > **Note:** Avoid mounting paths inside `~/Documents`, `~/Desktop`, or `~/Downloads` on macOS — Docker Desktop may block access. Use `~/.council-hub` or another path outside protected folders. Never open the database file from the host while the container runs; see the warning under [Docker](#docker).
 
@@ -282,7 +282,7 @@ Council Hub ships as a single multi-stage Docker image containing both the Go MC
 **HTTP mode** (default) — runs both the MCP server and Web UI as a persistent background service:
 
 ```bash
-docker run -d --name council-hub \
+docker run -d --name council-hub --restart always \
   -p 127.0.0.1:4000:4000 -p 127.0.0.1:3001:3001 \
   -v ~/.council-hub:/data \
   iksnerd/council-hub:latest

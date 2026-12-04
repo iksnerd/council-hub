@@ -69,7 +69,9 @@ or open the `/status` page. A multi-node project whose reply lacks the
 
 A rebind is impossible under the image's default distribution mode, so drift
 is detection-only: the remedy is always a restart or a corrected `RELEASE_NODE`.
-Keep a real cookie; the default is public.
+Keep a real cookie; the default is public. For two machines, prefer Tailscale
+(`docs/clustering-tailscale.md`) or a stable hostname over a private LAN IP in
+`RELEASE_NODE`; DHCP moving a LAN IP is what causes the stale-name rows above.
 
 ## Gotchas
 

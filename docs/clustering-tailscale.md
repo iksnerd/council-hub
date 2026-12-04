@@ -22,6 +22,8 @@ a **Tailscale sidecar** so each container joins your tailnet directly.
 > is up, and Docker refuses to start a container whose published port is bound to an address
 > the host does not hold (seen with a stale LAN address), so start Tailscale first.
 
+Separately, the **Settings > Tailscale** page lets one hub join your tailnet as its own device, so your other machines can reach its `/mcp` and `/health` without a sidecar. That does not link Council Hub nodes to each other; see [tailscale.md](./tailscale.md).
+
 ## Why a sidecar
 
 Erlang/BEAM distribution needs two ports reachable **between** nodes:

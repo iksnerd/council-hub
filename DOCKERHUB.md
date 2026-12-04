@@ -21,7 +21,7 @@ docker pull iksnerd/council-hub
 Runs both the MCP server and the web UI:
 
 ```bash
-docker run -d --name council-hub \
+docker run -d --name council-hub --restart always \
   -p 127.0.0.1:4000:4000 -p 127.0.0.1:3001:3001 \
   -v ~/.council-hub:/data \
   -e COUNCIL_TRANSPORT=http \
@@ -30,7 +30,7 @@ docker run -d --name council-hub \
 
 - **Web UI**: http://localhost:4000
 - **MCP endpoint**: http://localhost:3001/mcp
-- Published on this machine only (`127.0.0.1`). The hub has no authentication unless you set `COUNCIL_AUTH_TOKEN`; read [Securing it](#securing-it) before letting other machines in.
+- Published on this machine only (`127.0.0.1`), with no Erlang distribution ports (`4369`, `9000`). `--restart always` brings it back after a Docker Desktop restart (`unless-stopped` does not). Clustering needs your own `RELEASE_COOKIE`; see [Clustering Mode](#clustering-mode-distributed-erlang). The hub has no authentication unless you set `COUNCIL_AUTH_TOKEN`; read [Securing it](#securing-it) before letting other machines in.
 - **Health endpoint**: http://localhost:3001/health (JSON: status, version, last_integrity_check, heal_count_since_boot, embedding_coverage, cluster_nodes)
 
 ### Claude Code (recommended: HTTP)
@@ -190,7 +190,7 @@ Semantic search uses [Ollama](https://ollama.com) for embeddings. Install Ollama
 ollama pull embeddinggemma:300m
 
 # 2. Run Council Hub with Ollama enabled:
-docker run -d --name council-hub \
+docker run -d --name council-hub --restart always \
   -p 127.0.0.1:4000:4000 -p 127.0.0.1:3001:3001 \
   -v ~/.council-hub:/data \
   -e COUNCIL_TRANSPORT=http \
@@ -342,7 +342,7 @@ docker run -d --name council-hub -v ~/.council-hub:/data \
 ```bash
 docker stop council-hub && docker rm council-hub
 docker pull iksnerd/council-hub:latest
-docker run -d --name council-hub \
+docker run -d --name council-hub --restart always \
   -p 127.0.0.1:4000:4000 -p 127.0.0.1:3001:3001 \
   -v ~/.council-hub:/data \
   iksnerd/council-hub:latest

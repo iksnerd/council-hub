@@ -163,8 +163,10 @@ fan out through Phoenix, become unavailable.
 **Clustering** publishes two more ports (`4369`, `9000`; `docker-compose.yml`
 publishes neither, so add `examples/docker-compose.cluster.yml` with
 `COUNCIL_COOKIE` and `CLUSTER_BIND` in `.env`) and needs a shared
-`RELEASE_COOKIE` plus a `RELEASE_NODE` carrying a reachable IP. Read
-`docs/clustering-tailscale.md` before setting it up. Change the cookie: the
+`RELEASE_COOKIE` plus a `RELEASE_NODE` carrying a reachable address. For two
+machines, recommend Tailscale (`docs/clustering-tailscale.md`) by default, or
+at least a stable hostname: a node name holding a private LAN IP breaks
+clustering when DHCP moves it. Change the cookie: the
 image default is published in the docs, and the cookie is all that stands
 between an exposed distribution port and code execution on that machine.
 Since v0.69.0 a container that is clustering on the default cookie refuses to

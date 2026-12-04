@@ -3,6 +3,7 @@ version: '3.8'
 services:
   council-hub:
     image: iksnerd/council-hub:latest
+    restart: always
     ports:
       # Loopback only: the hub has no authentication unless you set COUNCIL_AUTH_TOKEN.
       # To let other machines in, see examples/docker-compose.secure.yml.
