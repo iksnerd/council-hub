@@ -6,6 +6,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+## [0.70.2] - 2026-12-05
+
+### Fixed
+- The server instructions in 0.70.1 glued two conventions onto one line (a missing newline) and still let the cluster-read note run past the 2048-byte cap a gateway applies. The notebook, digest and meta-feedback lines were shortened, with no change to what they ask, and the cluster-read note now ends inside the cap. Two tests cover it: one checks each key line ends before byte 2000, one checks one convention per line.
+
 ## [0.70.1] - 2026-12-05
 
 ### Changed
