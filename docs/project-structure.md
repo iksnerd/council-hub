@@ -45,6 +45,7 @@ council-hub/
       cluster_writes.go                 Cross-node write/status proxies
       cluster_pin.go                    pin_message forwarding to the owning node (/api/internal/pin_message)
       cluster_mentions.go               Cluster-wide get_mentions fan-out and cached peer node count
+      cluster_mention_ack.go            Per-node mention ack: forwards acked ids to the node each came from (/api/internal/ack_mentions)
       cluster_default.go                Cluster reads on by default when a peer is connected (COUNCIL_CLUSTER_READS=local opts out)
       handler_message_query.go          search_messages, get_messages, get_mentions
       handler_message_write.go          post_to_room, update_message, delete_messages, fork_thread
