@@ -8,17 +8,26 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Added
 - **Council Hub can join your tailnet as its own device.** The Settings page has a Tailscale card with one **Sign in with Tailscale** button: it opens Tailscale's sign-in page in your browser (with a **Copy link** fallback), then serves `/mcp` and `/health` at `https://<name>.<tailnet>.ts.net`. Access is owner-only by default, checked per request against the caller's Tailscale identity; members mode, tags, a custom control server and an auth key are under Advanced. See [docs/tailscale.md](docs/tailscale.md). The Go version floor in `go.mod` is now 1.26 (tsnet and its `go-json-experiment/json` need it; v1.27.2 of that module is the one that builds on the go1.27.4 toolchain), and the toolchain pin is unchanged.
+- `edit_notebook` `start`, `check` and `uncheck` accept `entry_ids` (a JSON array or one comma-separated string) to move several tasks in one call. Each id is handled on its own, so an unknown id or a task leased to someone else fails alone; the reply has one line per id and a count. `entry_id` and `entry_ids` together are rejected.
+- `read_notebook` at `level=1` keeps a task label up to 400 characters, cut at a word boundary, and says which `entry_id` to read for the rest. It used to cut at the first sentence, which hid the part that mattered in "SHIPPED ... REMAINS ..." tasks. Room topics still clip to the first sentence.
 
 ### Fixed
 - `get_mentions(ack=true)` in a cluster no longer loses mentions. Each node keeps its own cursor over its own mentions, peers return their unseen ones oldest first, and each id is acked on the node it came from, so a peer's older mentions and a node with a fast clock can no longer be skipped. Delivery is at-least-once. Needs every node on this release.
+- A write to a room whose owner node is no longer connected (`post_to_room`, `signal_status`, `pin_message`) fails at once with "room X is owned by node N, which is not connected ... Nothing was written." instead of waiting out the forward deadline.
+- A room that is not found while known peers are disconnected now names them and says not to create it, instead of suggesting `get_or_create_room`, which would have made a local shadow of a room that lives on the missing peer.
+- The peer room lookup asks for 100 rooms, not 50, so a short id that matches many rooms still finds the one asked for.
+- `get_mentions(ack=true)` against a peer on the previous release shows that peer's newest mentions on every call, never acks them, and says so; a peer without the ack route is a warning, not an error.
+- **`/health` and `/status` report a private-LAN `RELEASE_NODE`** (`advertised_lan_warning`) when clustering is intended (`COUNCIL_SEEDS` set or a peer connected): the address stops working whenever DHCP gives the host a new one. A default single-node install, where the entrypoint picks that address itself, does not see it.
+- The `node_identity` drift check no longer runs inside a bridged container, where it compared `RELEASE_NODE` with the bridge address and could never match.
 
 ### Changed
 - Array-parameter descriptions now read "JSON array of strings or ONE comma-separated string; quote either." A description that already ends in a parenthesis gets the note folded into it instead of a second one.
 - Cluster `search_messages` lists peer rows after the local ones, each side in its own order, and labels them `[keyword match, <node>]`: local rows are BM25-ranked and peer rows are LIKE matches, so no merged order was meaningful. A purely local search is unchanged.
 - The quick-start `docker run` in `README.md` and `DOCKERHUB.md` uses `--restart always`, so Docker Desktop brings the container back after a restart.
 
-### Fixed
-- The private-LAN-address warning (`advertised_lan_warning` on `/health`, and the `/status` page) no longer fires on a default single-node install, where the entrypoint picks that address itself. It appears only when `COUNCIL_SEEDS` is set or a peer is connected.
+### Security
+- Bumped `golang.org/x/net` to 0.57.0, `golang.org/x/crypto` to 0.54.0, `golang.org/x/text` to 0.40.0 and `github.com/klauspost/compress` to 1.20.2: `govulncheck` reported GO-2026-6865, GO-2026-5970, GO-2026-5026 and GO-2026-5018 as reachable. It now reports none.
+- Tests pin the Earmark advisory payloads (EEF-CVE-2026-48591: quote-breaking link and image attributes) against the HTML sanitizer that `render_markdown/1` already applies. Earmark is retired with no fix, so the sanitizer is the control; re-run these tests on any `html_sanitize_ex` change.
 
 ## [0.69.0] - 2026-11-25
 
