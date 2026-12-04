@@ -6,6 +6,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+## [0.70.0] - 2026-12-04
+
 ### Added
 - **Council Hub can join your tailnet as its own device.** The Settings page has a Tailscale card with one **Sign in with Tailscale** button: it opens Tailscale's sign-in page in your browser (with a **Copy link** fallback), then serves `/mcp` and `/health` at `https://<name>.<tailnet>.ts.net`. Access is owner-only by default, checked per request against the caller's Tailscale identity; members mode, tags, a custom control server and an auth key are under Advanced. See [docs/tailscale.md](docs/tailscale.md). The Go version floor in `go.mod` is now 1.26 (tsnet and its `go-json-experiment/json` need it; v1.27.2 of that module is the one that builds on the go1.27.4 toolchain), and the toolchain pin is unchanged.
 - `edit_notebook` `start`, `check` and `uncheck` accept `entry_ids` (a JSON array or one comma-separated string) to move several tasks in one call. Each id is handled on its own, so an unknown id or a task leased to someone else fails alone; the reply has one line per id and a count. `entry_id` and `entry_ids` together are rejected.
