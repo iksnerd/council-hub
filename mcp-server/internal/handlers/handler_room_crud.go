@@ -234,11 +234,16 @@ func (r *Registry) createRoom(ctx context.Context, req *mcp.CallToolRequest, arg
 }
 
 // roomNotFoundMessage is the post_to_room miss: the closest room ids on this
-// node, then how to create the room (get_or_create_room) or look for it.
-func roomNotFoundMessage(srv *council.Server, roomID string) string {
+// node, then how to create the room (get_or_create_room) or look for it. When
+// peersNote is set the room may live on a disconnected peer, so that replaces
+// the invitation to create it.
+func roomNotFoundMessage(srv *council.Server, roomID, peersNote string) string {
 	out := fmt.Sprintf("Error: Room '%s' not found.", roomID)
 	if closest := srv.ClosestRoomIDs(roomID, 3); len(closest) > 0 {
 		out += " Closest: " + strings.Join(closest, ", ") + "."
+	}
+	if peersNote != "" {
+		return out + peersNote
 	}
 	return out + fmt.Sprintf(" Use get_or_create_room(id=%s, project=..., repo=...) to create it, or list_rooms(search=%s) to look for it.", roomID, roomID)
 }

@@ -406,10 +406,7 @@ defmodule CouncilHubUi.ClusterManager do
         rejected = recent_cookie_rejections(state)
 
         Task.start(fn ->
-          findings =
-            SeedDoctor.check(seeds, Node.list(), probe, rejected, &SeedDoctor.dist_port_open?/1)
-
-          send(manager, {:seed_status, findings})
+          send(manager, {:seed_status, SeedDoctor.check(seeds, Node.list(), probe, rejected)})
         end)
 
         %{state | last_seed_probe: monotonic_ms()}

@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -22,7 +23,9 @@ import (
 // and each id is then acked on the node it came from. Ids are never compared
 // across nodes, so a node with a fast clock cannot hide another node's
 // mentions. Delivery is at-least-once: a crash between the read and the ack
-// delivers the same mentions again.
+// delivers the same mentions again. A peer on the previous release has no
+// per-node cursor: its rows come back marked untracked, are shown on every call
+// and are never acked.
 func (r *Registry) handleGetMentionsAck(args GetMentionsInput, limit int) (*mcp.CallToolResult, ToolOutput, error) {
 	cursor, err := r.Server.GetMentionCursor(args.Author)
 	if err != nil {
@@ -101,6 +104,9 @@ func (r *Registry) handleGetMentionsAck(args GetMentionsInput, limit int) (*mcp.
 		}
 		idsByNode := map[string][]string{}
 		for _, m := range items {
+			if m.Untracked {
+				continue
+			}
 			idsByNode[m.SourceNode] = append(idsByNode[m.SourceNode], m.ID)
 		}
 		if localIDs := idsByNode[""]; len(localIDs) > 0 {
@@ -111,7 +117,10 @@ func (r *Registry) handleGetMentionsAck(args GetMentionsInput, limit int) (*mcp.
 		}
 		delete(idsByNode, "")
 		for node, ids := range idsByNode {
-			if err := r.proxyAckMentions(node, args.Author, ids); err != nil {
+			err := r.proxyAckMentions(node, args.Author, ids)
+			if errors.Is(err, errPeerLacksEndpoint) {
+				warnings = append(warnings, fmt.Sprintf("%s runs an older version that cannot record mention acks; nothing was changed on it, so %d mention(s) will be shown again", node, len(ids)))
+			} else if err != nil {
 				warnings = append(warnings, fmt.Sprintf("could not ack %d mention(s) on %s: %s; they will be delivered again", len(ids), node, err.Error()))
 			}
 		}

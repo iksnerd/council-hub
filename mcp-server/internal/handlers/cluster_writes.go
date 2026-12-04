@@ -201,6 +201,18 @@ func (r *Registry) ownerOfflineError(roomID, owner string) string {
 	return fmt.Sprintf("Error: room '%s' is owned by node %s, which is not connected; reads of this node still work. Nothing was written.", roomID, owner)
 }
 
+// disconnectedPeersNote is the not-found suffix for a room that no connected
+// node has while known peers are away: locate_room only sees connected nodes, so
+// the room may be on one of them, and creating it here would shadow it. Returns
+// "" when no peer is missing or the lookup failed.
+func (r *Registry) disconnectedPeersNote() string {
+	_, missing, failed := r.fetchClusterNodeCount()
+	if failed || len(missing) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" %d known cluster peer(s) are not connected (%s); the room may live there. Do not create it until they are back.", len(missing), strings.Join(missing, ", "))
+}
+
 // Remedies for remoteRoomNote, matching what the calling tool can actually offer.
 const (
 	remedyClusterRead = "retry with cluster_wide=true"
@@ -214,12 +226,18 @@ const (
 // prevent. Returns "" when no peer owns it (genuinely missing) or the cluster
 // isn't configured, so non-clustered deployments see no change.
 //
+// When no connected peer has it but known peers are away, it says the room may
+// live there (disconnectedPeersNote).
+//
 // Costs one locate_room round trip, so call it only on the error path, and
 // never in a loop over many room IDs.
 func (r *Registry) remoteRoomNote(roomID, remedy string) string {
 	owner, err := r.locateRoomOwner(roomID)
-	if err != nil || owner == "" {
+	if err != nil {
 		return ""
+	}
+	if owner == "" {
+		return r.disconnectedPeersNote()
 	}
 	return fmt.Sprintf(" It lives on cluster node '%s' — %s.", owner, remedy)
 }

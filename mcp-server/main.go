@@ -48,8 +48,6 @@ type nodeIdentityInfo struct {
 // CouncilHubUi.SeedDoctor. Status is one of stale_name (the seed answers under
 // a node name whose address it no longer holds — the peer must restart),
 // cookie_mismatch (a peer dialed this node and the BEAM rejected its cookie),
-// handshake_refused (the seed's port mapper and distribution port accept a
-// connection but the handshake is refused — most likely a cookie mismatch),
 // undialable (name and address agree but no link formed — cookie or ports),
 // no_node_name (answered without reporting one, e.g. COUNCIL_UI=off) or
 // unreachable (no answer at all).

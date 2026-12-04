@@ -264,6 +264,47 @@ defmodule CouncilHubUi.ClusterMixedVersionTest do
     end
   end
 
+  describe "get_unseen_mentions/2 against a peer without a per-node mention cursor" do
+    test "retries with get_mentions, marks the rows untracked and warns once" do
+      # The Go server owns this table; the Ecto test schema does not create it.
+      CouncilHubUi.Repo.query!(
+        "CREATE TABLE IF NOT EXISTS mention_cursors (agent TEXT PRIMARY KEY, cursor_message_id TEXT NOT NULL, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)"
+      )
+
+      create_room(%{id: "mine", project: "p"})
+      create_message(%{room_id: "mine", author: "alice", mentions: "claude", content: "local"})
+
+      old_row = %{
+        id: "019d0000-0000-7000-8000-ffffffffffff",
+        room_id: "theirs",
+        author: "alice",
+        content: "from the old peer",
+        timestamp: ~N[2026-01-01 00:00:00]
+      }
+
+      o =
+        opts(
+          fn f -> undef(f) end,
+          fn :get_mentions, ["claude", 20, ""] -> {:ok, [old_row]} end
+        )
+
+      result = Cluster.get_unseen_mentions(%{"author" => "claude", "limit" => 20}, o)
+
+      old = Enum.find(result.results, &(&1.room_id == "theirs"))
+      assert old.untracked
+      assert old.source_node == to_string(@peer)
+      local = Enum.find(result.results, &(&1.room_id == "mine"))
+      refute Map.get(local, :untracked)
+
+      assert [warning] = result.warnings
+      assert warning =~ to_string(@peer)
+      assert warning =~ "older version (v0.63.1)"
+      assert warning =~ "get_unseen_mentions"
+      assert warning =~ "not tracked by a per-node cursor"
+      refute warning =~ "undef"
+    end
+  end
+
   describe "Cluster.missing_peers/2" do
     test "known peers that are neither connected nor this node" do
       gone = "council_hub@10.0.0.77"

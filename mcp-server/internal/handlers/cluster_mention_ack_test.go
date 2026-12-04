@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -161,5 +162,99 @@ func TestClusterAckReachesOnlyTheOwningNode(t *testing.T) {
 	}
 	if got, _ := peer.Server.GetMentionCursor("claude"); got != peerID {
 		t.Errorf("peer cursor = %q, want its own id %q", got, peerID)
+	}
+}
+
+// oldMentionPeer is a peer on the previous release: its get_mentions has no
+// unseen mode and ignores the flag, and it has no ack_mentions route. acks counts
+// requests that reach the ack route.
+func oldMentionPeer(t *testing.T, caller *Registry) (acks *atomic.Int32) {
+	t.Helper()
+	acks = &atomic.Int32{}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/internal/cluster/get_mentions", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"results": []map[string]any{{
+				"id": "0190aaaa-0000-7000-8000-000000000001", "room_id": "old-room", "author": "alice",
+				"content": "from the old peer", "timestamp": "2026-01-01 00:00:00",
+				"source_node": mentionPeerNode, "untracked": true,
+			}},
+			"warnings": []string{mentionPeerNode + " runs an older version without get_unseen_mentions; its mentions are not tracked by a per-node cursor"},
+		})
+	})
+	mux.HandleFunc(internalAckMentionsPath, func(w http.ResponseWriter, _ *http.Request) {
+		acks.Add(1)
+		http.NotFound(w, nil)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	u, _ := url.Parse(srv.URL)
+	caller.PhoenixURL = srv.URL
+	caller.HTTPClient = srv.Client()
+	caller.PeerMCPPort = u.Port()
+	return acks
+}
+
+func TestClusterAckNeverAcksUntrackedMentionsFromAnOldPeer(t *testing.T) {
+	caller := setupHandlerTest(t)
+	caller.ClusterSecret = "s3"
+	mustCreateRoom(t, caller.Server, "local-room")
+	acks := oldMentionPeer(t, caller)
+	postPing(t, caller, "local-room", "local one", "claude")
+
+	first := clusterAck(t, caller, 100)
+	second := clusterAck(t, caller, 100)
+
+	if acks.Load() != 0 {
+		t.Errorf("mentions from a peer without a per-node cursor must not be acked to it, got %d ack request(s)", acks.Load())
+	}
+	if !strings.Contains(first, "from the old peer") || !strings.Contains(second, "from the old peer") {
+		t.Errorf("old peer mentions must be shown on every call:\nfirst: %s\nsecond: %s", first, second)
+	}
+	if strings.Contains(second, "local one") {
+		t.Errorf("the local mention was acked on the first call and must not repeat: %s", second)
+	}
+	if got := strings.Count(first, "older version"); got != 1 {
+		t.Errorf("want one readable warning, got %d in %s", got, first)
+	}
+}
+
+func TestClusterAckPeerWithoutAckRouteIsReportedNotFatal(t *testing.T) {
+	caller := setupHandlerTest(t)
+	caller.ClusterSecret = "s3"
+	mustCreateRoom(t, caller.Server, "local-room")
+	acks := &atomic.Int32{}
+	// A peer whose Phoenix is current but whose Go server predates the ack route:
+	// the rows are tracked, so an ack is attempted and 404s.
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/internal/cluster/get_mentions", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"results": []map[string]any{{
+				"id": "0190aaaa-0000-7000-8000-000000000001", "room_id": "old-room", "author": "alice",
+				"content": "tracked row", "timestamp": "2026-01-01 00:00:00", "source_node": mentionPeerNode,
+			}},
+			"warnings": []string{},
+		})
+	})
+	mux.HandleFunc(internalAckMentionsPath, func(w http.ResponseWriter, _ *http.Request) {
+		acks.Add(1)
+		http.NotFound(w, nil)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	u, _ := url.Parse(srv.URL)
+	caller.PhoenixURL = srv.URL
+	caller.HTTPClient = srv.Client()
+	caller.PeerMCPPort = u.Port()
+
+	text := clusterAck(t, caller, 100)
+
+	if acks.Load() != 1 {
+		t.Errorf("want one ack attempt, got %d", acks.Load())
+	}
+	for _, want := range []string{"tracked row", "older version that cannot record mention acks", "nothing was changed on it"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("want %q in %s", want, text)
+		}
 	}
 }

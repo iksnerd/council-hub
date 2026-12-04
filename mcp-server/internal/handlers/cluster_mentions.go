@@ -23,6 +23,9 @@ type ClusterMentionResult struct {
 	Content    string `json:"content"`
 	Timestamp  string `json:"timestamp"`
 	SourceNode string `json:"source_node"`
+	// Untracked marks a row from a peer on the previous release, which has no
+	// per-node cursor to ack against.
+	Untracked bool `json:"untracked"`
 }
 
 // nodeCountTTL bounds how often a read may cost a Phoenix round trip to learn

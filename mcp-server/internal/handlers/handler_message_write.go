@@ -170,7 +170,7 @@ func (r *Registry) handlePostToRoom(ctx context.Context, req *mcp.CallToolReques
 			r.Server.Logger.Info("Message proxied to owner", "room_id", args.RoomID, "owner", owner, "msg_id", out.MessageID, "pinned", out.Pinned)
 			return msg(formatPostResult(args, out, owner) + workspaceNote)
 		}
-		return msg(roomNotFoundMessage(r.Server, args.RoomID))
+		return msg(roomNotFoundMessage(r.Server, args.RoomID, r.disconnectedPeersNote()))
 	}
 
 	out, err := r.applyPost(in)

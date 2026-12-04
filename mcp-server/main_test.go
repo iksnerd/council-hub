@@ -320,46 +320,6 @@ func TestHealthHandlerSurfacesPrivateLanWarning(t *testing.T) {
 	}
 }
 
-func TestHealthHandlerSurfacesHandshakeRefusedSeed(t *testing.T) {
-	phoenix := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{
-			"nodes": [{"node": "council_hub@10.0.0.4", "version": "0.58.4"}],
-			"count": 1,
-			"version_mismatch": false,
-			"seed_status": {
-				"warning": "no cluster peers connected. seed 10.0.0.9 answers on the port mapper and distribution port but the handshake is refused (cookie mismatch?)",
-				"findings": [{"seed": "10.0.0.9", "host": "10.0.0.9", "reported_node": "bob@10.0.0.9", "status": "handshake_refused", "message": "refused"}],
-				"checked_at": "2026-01-01T00:00:00Z"
-			}
-		}`))
-	}))
-	defer phoenix.Close()
-
-	cs := testServer(t)
-	handler := healthHandler(cs, phoenix.URL, phoenix.Client())
-
-	rec := httptest.NewRecorder()
-	handler(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
-
-	var body map[string]any
-	if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
-		t.Fatalf("failed to decode response: %v", err)
-	}
-
-	warning, ok := body["seed_warning"].(string)
-	if !ok || !strings.Contains(warning, "handshake is refused") {
-		t.Fatalf("expected seed_warning naming the refused handshake, got body: %+v", body)
-	}
-	status, ok := body["seed_status"].(map[string]any)
-	if !ok {
-		t.Fatalf("expected seed_status in body: %+v", body)
-	}
-	findings, _ := status["findings"].([]any)
-	if len(findings) != 1 || findings[0].(map[string]any)["status"] != "handshake_refused" {
-		t.Fatalf("expected a handshake_refused finding, got %+v", status)
-	}
-}
-
 func TestHealthHandlerOmitsAdvertisedWhenReachable(t *testing.T) {
 	phoenix := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{

@@ -283,6 +283,13 @@ defmodule CouncilHubUi.Cluster do
       args: :max_limit,
       post: :refs,
       degraded: "resolved-room count may be low (counted from at most 100 of its rooms)"
+    },
+    get_unseen_mentions: %{
+      func: :get_mentions,
+      args: :same,
+      post: :untracked,
+      degraded:
+        "its mentions are not tracked by a per-node cursor, so its newest mentions are shown on every call until it is upgraded"
     }
   }
 
@@ -531,6 +538,10 @@ defmodule CouncilHubUi.Cluster do
     do: [Map.merge(params, %{"limit" => 100, "offset" => 0}) | rest]
 
   defp shape_fallback(:none, rows), do: rows
+
+  # The caller acks tracked rows on the node they came from; an old peer has
+  # nothing to ack against, so its rows say so.
+  defp shape_fallback(:untracked, rows), do: Enum.map(rows, &Map.put(&1, :untracked, true))
 
   defp shape_fallback(:refs, rows),
     do: Enum.map(rows, &%{id: &1.id, status: &1.status, visibility: &1.visibility})

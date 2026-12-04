@@ -245,7 +245,8 @@ defmodule CouncilHubUiWeb.ClusterController do
               author: m.author,
               content: m.content,
               timestamp: format_datetime(m.timestamp),
-              source_node: Map.get(m, :source_node)
+              source_node: Map.get(m, :source_node),
+              untracked: Map.get(m, :untracked, false)
             }
           end),
         warnings: result.warnings
