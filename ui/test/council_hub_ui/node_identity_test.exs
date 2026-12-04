@@ -128,7 +128,7 @@ defmodule CouncilHubUi.NodeIdentityTest do
     test "warns when nothing answers on the advertised address" do
       probe = fn "192.168.0.10", 4369 -> {:error, :ehostunreach} end
 
-      status = NodeIdentity.advertised_status("192.168.0.10", 4369, probe)
+      status = NodeIdentity.advertised_status("192.168.0.10", 4369, probe, true)
 
       assert status.checkable?
       refute status.reachable?
@@ -139,7 +139,7 @@ defmodule CouncilHubUi.NodeIdentityTest do
     test "is quiet when the advertised address answers" do
       probe = fn "192.168.0.6", 4369 -> :ok end
 
-      status = NodeIdentity.advertised_status("192.168.0.6", 4369, probe)
+      status = NodeIdentity.advertised_status("192.168.0.6", 4369, probe, true)
 
       assert status.reachable?
       assert status.warning == nil
@@ -148,7 +148,7 @@ defmodule CouncilHubUi.NodeIdentityTest do
     test "says nothing when this node is not distributed" do
       probe = fn _, _ -> flunk("must not probe without a node name") end
 
-      status = NodeIdentity.advertised_status(nil, 4369, probe)
+      status = NodeIdentity.advertised_status(nil, 4369, probe, true)
 
       refute status.checkable?
       assert status.reachable? == nil
@@ -159,7 +159,7 @@ defmodule CouncilHubUi.NodeIdentityTest do
       probe = fn _, _ -> flunk("must not probe loopback") end
 
       for host <- ["127.0.0.1", "localhost", "::1"] do
-        status = NodeIdentity.advertised_status(host, 4369, probe)
+        status = NodeIdentity.advertised_status(host, 4369, probe, true)
         refute status.checkable?
         assert status.warning == nil
       end
@@ -171,7 +171,7 @@ defmodule CouncilHubUi.NodeIdentityTest do
       probe = fn _, _ -> :ok end
 
       for host <- ["10.0.0.5", "172.16.0.5", "172.31.255.1", "192.168.1.5"] do
-        status = NodeIdentity.advertised_status(host, 4369, probe)
+        status = NodeIdentity.advertised_status(host, 4369, probe, true)
         assert status.lan_warning =~ host
         assert status.lan_warning =~ "Tailscale"
         assert status.lan_warning =~ "hostname"
@@ -192,17 +192,36 @@ defmodule CouncilHubUi.NodeIdentityTest do
             "203.0.113.7",
             "council.example.net"
           ] do
-        assert NodeIdentity.advertised_status(host, 4369, probe).lan_warning == nil
+        assert NodeIdentity.advertised_status(host, 4369, probe, true).lan_warning == nil
       end
     end
 
+    test "stays quiet on a single node, where the private address is the auto-detected default" do
+      status = NodeIdentity.advertised_status("10.0.0.5", 4369, fn _, _ -> :ok end, false)
+
+      assert status.lan_warning == nil
+    end
+
+    test "clustering is intended when seeds are configured or a peer is connected" do
+      refute NodeIdentity.clustering?("", [])
+      refute NodeIdentity.clustering?("  ", [])
+      assert NodeIdentity.clustering?("council_hub@10.0.0.6", [])
+      assert NodeIdentity.clustering?("", [:"council_hub@10.0.0.6"])
+    end
+
     test "is quiet when this node is not distributed" do
-      assert NodeIdentity.advertised_status(nil, 4369, fn _, _ -> :ok end).lan_warning == nil
+      assert NodeIdentity.advertised_status(nil, 4369, fn _, _ -> :ok end, true).lan_warning ==
+               nil
     end
 
     test "still warns when the private address is also unreachable" do
       status =
-        NodeIdentity.advertised_status("10.0.0.5", 4369, fn _, _ -> {:error, :econnrefused} end)
+        NodeIdentity.advertised_status(
+          "10.0.0.5",
+          4369,
+          fn _, _ -> {:error, :econnrefused} end,
+          true
+        )
 
       assert status.warning =~ "10.0.0.5"
       assert status.lan_warning =~ "10.0.0.5"

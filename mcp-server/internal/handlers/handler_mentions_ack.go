@@ -10,20 +10,19 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// mentionsPeerWindow is how many mentions each peer is asked for when ack needs
-// a cluster merge. Peers cannot see this node's cursor, so they return their
-// newest window and the cursor filter runs here.
-const mentionsPeerWindow = 100
-
 // handleGetMentionsAck serves get_mentions(ack=true): only mentions newer than
 // the agent's mention cursor, oldest first up to limit, then the cursor moves
 // to the newest id returned. Taking the oldest unseen (not the newest) means a
 // limit never makes the cursor skip a mention it did not show; the rest come
 // on the next call. Output is newest-first, like the plain call.
 //
-// Cluster: the cursor is node-local, ids sort the same everywhere, so when the
-// call is cluster-wide the local and peer mentions are merged first and the
-// cursor filter and advance apply to that merged list.
+// Cluster: the node that stores a mention owns the agent's cursor over it. Each
+// peer returns its own unseen mentions by its own cursor (a read that advances
+// nothing); they are merged with the local ones, oldest first, capped to limit,
+// and each id is then acked on the node it came from. Ids are never compared
+// across nodes, so a node with a fast clock cannot hide another node's
+// mentions. Delivery is at-least-once: a crash between the read and the ack
+// delivers the same mentions again.
 func (r *Registry) handleGetMentionsAck(args GetMentionsInput, limit int) (*mcp.CallToolResult, ToolOutput, error) {
 	cursor, err := r.Server.GetMentionCursor(args.Author)
 	if err != nil {
@@ -52,7 +51,7 @@ func (r *Registry) handleGetMentionsAck(args GetMentionsInput, limit int) (*mcp.
 		(args.ClusterWide != "false" && !clusterReadsLocal() && r.peersConnected())
 	if wide {
 		raw, w, err := r.clusterCall("get_mentions", map[string]any{
-			"author": args.Author, "project": args.Project, "limit": mentionsPeerWindow,
+			"author": args.Author, "project": args.Project, "limit": limit, "unseen": true,
 		})
 		warnings = w
 		if err != nil {
@@ -71,10 +70,6 @@ func (r *Registry) handleGetMentionsAck(args GetMentionsInput, limit int) (*mcp.
 					continue
 				}
 				seen[m.ID] = true
-				if m.ID <= cursor {
-					hidden++
-					continue
-				}
 				items = append(items, m)
 			}
 			scope = " across the cluster"
@@ -104,15 +99,22 @@ func (r *Registry) handleGetMentionsAck(args GetMentionsInput, limit int) (*mcp.
 			}
 			fmt.Fprintf(&b, "- **#%s** %s[%s] %s in **%s**: %s\n", m.ID, node, m.Timestamp, m.Author, m.RoomID, excerpt)
 		}
-		newest := items[len(items)-1].ID
-		ids := make([]string, len(items))
-		for i, m := range items {
-			ids[i] = m.ID
+		idsByNode := map[string][]string{}
+		for _, m := range items {
+			idsByNode[m.SourceNode] = append(idsByNode[m.SourceNode], m.ID)
 		}
-		if err := r.Server.AckMentions(args.Author, ids); err != nil {
-			return nil, ToolOutput{}, err
+		if localIDs := idsByNode[""]; len(localIDs) > 0 {
+			if err := r.Server.AckMentions(args.Author, localIDs); err != nil {
+				return nil, ToolOutput{}, err
+			}
+			fmt.Fprintf(&b, "\nMention cursor for @%s advanced to #%s.", args.Author, localIDs[len(localIDs)-1])
 		}
-		fmt.Fprintf(&b, "\nMention cursor for @%s advanced to #%s.", args.Author, newest)
+		delete(idsByNode, "")
+		for node, ids := range idsByNode {
+			if err := r.proxyAckMentions(node, args.Author, ids); err != nil {
+				warnings = append(warnings, fmt.Sprintf("could not ack %d mention(s) on %s: %s; they will be delivered again", len(ids), node, err.Error()))
+			}
+		}
 	}
 	if remaining > 0 {
 		fmt.Fprintf(&b, "\n%d more new mention(s) not shown (limit %d); call again with ack=true to get them.", remaining, limit)

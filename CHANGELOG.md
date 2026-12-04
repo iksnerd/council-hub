@@ -9,9 +9,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ### Added
 - **Council Hub can join your tailnet as its own device.** The Settings page has a Tailscale card with one **Sign in with Tailscale** button: it opens Tailscale's sign-in page in your browser (with a **Copy link** fallback), then serves `/mcp` and `/health` at `https://<name>.<tailnet>.ts.net`. Access is owner-only by default, checked per request against the caller's Tailscale identity; members mode, tags, a custom control server and an auth key are under Advanced. See [docs/tailscale.md](docs/tailscale.md). The Go version floor in `go.mod` is now 1.26 (tsnet and its `go-json-experiment/json` need it; v1.27.2 of that module is the one that builds on the go1.27.4 toolchain), and the toolchain pin is unchanged.
 
+### Fixed
+- `get_mentions(ack=true)` in a cluster no longer loses mentions. Each node keeps its own cursor over its own mentions, peers return their unseen ones oldest first, and each id is acked on the node it came from, so a peer's older mentions and a node with a fast clock can no longer be skipped. Delivery is at-least-once. Needs every node on this release.
+
 ### Changed
-- Array-parameter descriptions now read "JSON array of strings or ONE comma-separated string; quote either."
+- Array-parameter descriptions now read "JSON array of strings or ONE comma-separated string; quote either." A description that already ends in a parenthesis gets the note folded into it instead of a second one.
+- Cluster `search_messages` lists peer rows after the local ones, each side in its own order, and labels them `[keyword match, <node>]`: local rows are BM25-ranked and peer rows are LIKE matches, so no merged order was meaningful. A purely local search is unchanged.
 - The quick-start `docker run` in `README.md` and `DOCKERHUB.md` uses `--restart always`, so Docker Desktop brings the container back after a restart.
+
+### Fixed
+- The private-LAN-address warning (`advertised_lan_warning` on `/health`, and the `/status` page) no longer fires on a default single-node install, where the entrypoint picks that address itself. It appears only when `COUNCIL_SEEDS` is set or a peer is connected.
 
 ## [0.69.0] - 2026-11-25
 

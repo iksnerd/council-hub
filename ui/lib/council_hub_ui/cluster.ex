@@ -192,6 +192,35 @@ defmodule CouncilHubUi.Cluster do
   end
 
   @doc """
+  Each node's own unseen mentions of an agent, by that node's own cursor,
+  oldest first. Ids are never compared across nodes for "seen": the caller acks
+  each id on the node it came from. Returns %{results: [message_maps], warnings: [strings]}.
+  """
+  def get_unseen_mentions(params, opts \\ []) do
+    limit = Map.get(params, "limit", 20)
+
+    {results, warnings} =
+      fan_out(
+        :get_unseen_mentions,
+        [
+          Map.get(params, "author", ""),
+          limit,
+          Map.get(params, "project", "")
+        ],
+        opts
+      )
+
+    merged =
+      results
+      |> List.flatten()
+      |> Enum.uniq_by(& &1.id)
+      |> Enum.sort_by(& &1.id)
+      |> Enum.take(limit)
+
+    %{results: merged, warnings: warnings}
+  end
+
+  @doc """
   Get project digest across all cluster nodes.
   Returns %{results: [digest_maps], warnings: [strings]}.
   """

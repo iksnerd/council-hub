@@ -280,11 +280,24 @@ defmodule CouncilHubUi.NodeIdentity do
   container restart (which re-runs the entrypoint's detection) or a corrected
   `RELEASE_NODE`, neither of which this process can do safely on its own.
   """
-  def advertised_status, do: advertised_status(registered_host(), epmd_port(), &probe/2)
+  def advertised_status do
+    clustering? = clustering?(System.get_env("COUNCIL_SEEDS", ""), Node.list())
+    advertised_status(registered_host(), epmd_port(), &probe/2, clustering?)
+  end
 
-  @doc "Pure form: the three inputs, no VM or environment reads. See `advertised_status/0`."
-  def advertised_status(host, port, probe) do
-    host |> reachability(port, probe) |> Map.put(:lan_warning, lan_warning(host))
+  @doc """
+  Pure form: the four inputs, no VM or environment reads. See `advertised_status/0`.
+
+  `clustering?` gates `lan_warning`: `entrypoint.sh` picks a private LAN address
+  for a default single-node install, where the warning could not be acted on.
+  """
+  def advertised_status(host, port, probe, clustering?) do
+    host |> reachability(port, probe) |> Map.put(:lan_warning, lan_warning(host, clustering?))
+  end
+
+  @doc "Clustering is intended when seeds are configured or a peer is connected."
+  def clustering?(seeds, connected_peers) do
+    String.trim(seeds) != "" or connected_peers != []
   end
 
   defp reachability(nil, _port, _probe), do: unknown_advertisement(nil)
@@ -327,9 +340,10 @@ defmodule CouncilHubUi.NodeIdentity do
 
   # A private LAN address works until DHCP moves the host, then every peer's
   # link to this node breaks while the node still reports itself healthy.
-  defp lan_warning(nil), do: nil
+  defp lan_warning(nil, _clustering?), do: nil
+  defp lan_warning(_host, false), do: nil
 
-  defp lan_warning(host) do
+  defp lan_warning(host, true) do
     if private_range(host) != nil do
       "RELEASE_NODE uses the private LAN address #{host}, which stops working whenever " <>
         "DHCP gives this host a new one. Use a Tailscale address (the 100.64/10 range) or a " <>

@@ -225,12 +225,16 @@ defmodule CouncilHubUiWeb.ClusterController do
     if author == "" do
       conn |> put_status(400) |> json(%{error: "author is required"})
     else
+      query = %{
+        "author" => author,
+        "project" => Map.get(params, "project", ""),
+        "limit" => Params.clamp_int(Map.get(params, "limit"), 20, max: 100)
+      }
+
       result =
-        Cluster.get_mentions(%{
-          "author" => author,
-          "project" => Map.get(params, "project", ""),
-          "limit" => Params.clamp_int(Map.get(params, "limit"), 20, max: 100)
-        })
+        if Map.get(params, "unseen") in [true, "true"],
+          do: Cluster.get_unseen_mentions(query),
+          else: Cluster.get_mentions(query)
 
       json(conn, %{
         results:

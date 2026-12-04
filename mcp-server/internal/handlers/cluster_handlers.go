@@ -704,7 +704,7 @@ func (r *Registry) handleSearchMessagesCluster(args SearchMessagesInput) (*mcp.C
 	if err != nil {
 		if len(results) > 0 {
 			warnings = append(warnings, fmt.Sprintf("peer fan-out unavailable: %s", err.Error()))
-			return r.renderClusterSearch(args, results, warnings)
+			return r.renderClusterSearch(args, results, warnings, "")
 		}
 		return nil, ToolOutput{}, clusterErr("search", err)
 	}
@@ -713,18 +713,21 @@ func (r *Registry) handleSearchMessagesCluster(args SearchMessagesInput) (*mcp.C
 	if err := json.Unmarshal(raw, &remote); err != nil {
 		return nil, ToolOutput{}, fmt.Errorf("decode cluster search results: %w", err)
 	}
-	results = append(results, remote...)
-	results = dedupeClusterMessages(results)
-	sort.Slice(results, func(i, j int) bool { return results[i].ID > results[j].ID })
-	// Every node returned up to limit rows; keep the newest limit overall, as
-	// the local search would.
+	results = localThenPeerRows(results, remote)
+	// Every node returned up to limit rows; keep the first limit overall.
 	searchLimit := 20
 	if args.Limit != "" {
 		if _, err := fmt.Sscanf(args.Limit, "%d", &searchLimit); err != nil {
 			searchLimit = 20
 		}
 	}
+	droppedPeerRows := 0
 	if searchLimit > 0 && len(results) > searchLimit {
+		for _, m := range results[searchLimit:] {
+			if m.SourceNode != localSourceNode() {
+				droppedPeerRows++
+			}
+		}
 		results = results[:searchLimit]
 	}
 
@@ -736,7 +739,40 @@ func (r *Registry) handleSearchMessagesCluster(args SearchMessagesInput) (*mcp.C
 		return msg(b.String())
 	}
 
-	return r.renderClusterSearch(args, results, warnings)
+	truncationNote := ""
+	if droppedPeerRows > 0 {
+		truncationNote = fmt.Sprintf("%d more keyword match(es) from peers not shown (limit %d); raise limit or narrow the query.\n", droppedPeerRows, searchLimit)
+	}
+	return r.renderClusterSearch(args, results, warnings, truncationNote)
+}
+
+// localThenPeerRows puts every peer row after the local ones, each side in the
+// order it arrived. Local rows are BM25-ranked and peer rows are LIKE matches,
+// so no single order over both would mean anything. A message the local node
+// already returned is not repeated from a peer.
+func localThenPeerRows(local, peer []ClusterSearchResult) []ClusterSearchResult {
+	seen := make(map[string]bool, len(local)+len(peer))
+	out := make([]ClusterSearchResult, 0, len(local)+len(peer))
+	for _, m := range local {
+		seen[m.ID] = true
+		out = append(out, m)
+	}
+	for _, m := range peer {
+		if !seen[m.ID] {
+			seen[m.ID] = true
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// clusterRowLabel names a search row's origin. A peer row is a LIKE match, not
+// a ranked one, and the label says so.
+func clusterRowLabel(m ClusterSearchResult, hasQuery bool) string {
+	if hasQuery && m.SourceNode != localSourceNode() {
+		return "keyword match, " + m.SourceNode
+	}
+	return m.SourceNode
 }
 
 func dedupeClusterMessages(results []ClusterSearchResult) []ClusterSearchResult {
@@ -754,7 +790,7 @@ func dedupeClusterMessages(results []ClusterSearchResult) []ClusterSearchResult 
 	return out
 }
 
-func (r *Registry) renderClusterSearch(args SearchMessagesInput, results []ClusterSearchResult, warnings []string) (*mcp.CallToolResult, ToolOutput, error) {
+func (r *Registry) renderClusterSearch(args SearchMessagesInput, results []ClusterSearchResult, warnings []string, truncationNote string) (*mcp.CallToolResult, ToolOutput, error) {
 	msg := textResult
 	var b strings.Builder
 	fmt.Fprintf(&b, "Found %d message(s) across cluster:\n\n", len(results))
@@ -767,7 +803,7 @@ func (r *Registry) renderClusterSearch(args SearchMessagesInput, results []Clust
 			}
 			excerpt := council.TruncateRunes(council.DisplayContent(mapClusterMessage(m)), excerptLimit(args.ExcerptChars), " ", 80)
 			excerpt = strings.ReplaceAll(excerpt, "\n", " ")
-			fmt.Fprintf(&b, "- [%s] #%s | %s | %s | %s | %s | %s\n", m.SourceNode, m.ID, ts, m.Author, m.RoomID, m.MessageType, excerpt)
+			fmt.Fprintf(&b, "- [%s] #%s | %s | %s | %s | %s | %s\n", clusterRowLabel(m, args.Query != ""), m.ID, ts, m.Author, m.RoomID, m.MessageType, excerpt)
 		}
 	} else {
 		for _, m := range results {
@@ -775,10 +811,11 @@ func (r *Registry) renderClusterSearch(args SearchMessagesInput, results []Clust
 			if args.FullContent != "true" {
 				snippet = council.TruncateRunes(snippet, 300, "", 0)
 			}
-			fmt.Fprintf(&b, "- [%s] **#%s** [%s] %s in **%s** (%s):\n  %s\n\n", m.SourceNode, m.ID, m.Timestamp, m.Author, m.RoomID, m.MessageType, snippet)
+			fmt.Fprintf(&b, "- [%s] **#%s** [%s] %s in **%s** (%s):\n  %s\n\n", clusterRowLabel(m, args.Query != ""), m.ID, m.Timestamp, m.Author, m.RoomID, m.MessageType, snippet)
 		}
 	}
 
+	b.WriteString(truncationNote)
 	formatClusterWarnings(&b, warnings)
 	return msg(b.String())
 }

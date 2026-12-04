@@ -191,7 +191,7 @@ defmodule CouncilHubUi.ClusterManager do
       seed_warned: MapSet.new(),
       last_seed_probe: nil,
       advertised_check: Keyword.get(opts, :advertised_check, &NodeIdentity.advertised_status/0),
-      advertised: NodeIdentity.advertised_status(nil, nil, fn _, _ -> :ok end),
+      advertised: NodeIdentity.advertised_status(nil, nil, fn _, _ -> :ok end, false),
       advertised_warned?: false,
       last_advertised_probe: nil,
       connect: Keyword.get(opts, :connect, &Node.connect/1),

@@ -75,3 +75,14 @@ func TestClampedLimitIsReported(t *testing.T) {
 		t.Errorf("in-range limit must add no note, got %d content items", len(res.Content))
 	}
 }
+
+func TestArrayPropFoldsFormsNoteIntoTrailingParenthetical(t *testing.T) {
+	got := arrayProp("Comma-separated labels (set on create)")["description"]
+	want := "Comma-separated labels (set on create; JSON array of strings or ONE comma-separated string; quote either.)"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if got := arrayProp("Room IDs")["description"]; got != "Room IDs (JSON array of strings or ONE comma-separated string; quote either.)" {
+		t.Errorf("plain description changed: %q", got)
+	}
+}

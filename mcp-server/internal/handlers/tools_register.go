@@ -347,7 +347,7 @@ func (r *Registry) RegisterTools() {
 			"project":      prop("string", "Optionally scope mentions to rooms in this project (slug-normalized, same as get_digest)"),
 			"cluster_wide": prop("boolean", "'true' also searches mentions on all cluster nodes. Default: cluster-wide when peers are connected (COUNCIL_CLUSTER_READS=local turns that off); 'false' forces this node only and the reply then ends with a 'local node only; N nodes in the cluster' line."),
 			"limit":        intMax("Max results to return (default 20, max 100)", 100),
-			"ack":          prop("boolean", "'true' returns only mentions newer than this agent's mention cursor (per author name, case-insensitive, global across rooms), then advances the cursor to the newest id returned; the reply says how many older mentions the cursor hid. With a limit, the OLDEST unseen mentions come first so none is skipped; call again for the rest. Cluster-wide calls apply the cursor to the merged result. Default false: every matching mention, cursor untouched."),
+			"ack":          prop("boolean", "'true' returns only mentions newer than this agent's mention cursor (per author name, case-insensitive, global across rooms), then advances the cursor to the newest id returned; the reply says how many older mentions the cursor hid. With a limit, the OLDEST unseen mentions come first so none is skipped; call again for the rest. In a cluster each node keeps its own cursor over its own mentions: a peer returns its unseen ones by its own cursor and the ack is sent to the node each mention came from. Delivery is at-least-once: if the ack fails the mention comes back on the next call. Default false: every matching mention, cursor untouched."),
 		}),
 	}, plainTool(r.handleGetMentions))
 

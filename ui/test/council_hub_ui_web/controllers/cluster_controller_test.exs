@@ -629,6 +629,34 @@ defmodule CouncilHubUiWeb.ClusterControllerTest do
       assert Enum.map(results, & &1["room_id"]) == ["api-mention-in"]
     end
 
+    test "unseen returns this node's mentions after its own cursor, oldest first", %{conn: conn} do
+      Ecto.Adapters.SQL.query!(
+        CouncilHubUi.Repo,
+        "CREATE TABLE IF NOT EXISTS mention_cursors (agent TEXT PRIMARY KEY, cursor_message_id TEXT NOT NULL, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)"
+      )
+
+      room = create_room(%{id: "api-unseen"})
+      seen = create_message(%{room_id: room.id, content: "seen", mentions: "claude"})
+      first = create_message(%{room_id: room.id, content: "first new", mentions: "claude"})
+      second = create_message(%{room_id: room.id, content: "second new", mentions: "claude"})
+
+      Ecto.Adapters.SQL.query!(
+        CouncilHubUi.Repo,
+        "INSERT INTO mention_cursors (agent, cursor_message_id) VALUES ('claude', ?)",
+        [seen.id]
+      )
+
+      body = %{"author" => "Claude", "unseen" => true}
+
+      conn =
+        conn
+        |> put_req_header("content-type", "application/json")
+        |> post("/api/internal/cluster/get_mentions", body)
+
+      assert %{"results" => results} = json_response(conn, 200)
+      assert Enum.map(results, & &1["id"]) == [first.id, second.id]
+    end
+
     test "requires author", %{conn: conn} do
       conn =
         conn

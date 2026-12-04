@@ -447,3 +447,80 @@ func TestSearchMessagesWorkItemLocalAndCluster(t *testing.T) {
 		t.Errorf("work_item not forwarded to the fan-out: %v", body)
 	}
 }
+
+// Local rows are BM25-ranked and peer rows are LIKE matches, so their order is
+// not comparable: peer rows follow the local ones and say what they are.
+func TestClusterSearchListsPeerRowsAfterLocalLabelledAsKeywordMatch(t *testing.T) {
+	reg := setupHandlerTest(t)
+	mustCreateRoom(t, reg.Server, "rank-room")
+	mustPost(t, reg.Server, "rank-room", "alice", "zebrafish local hit")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{
+			"results": []map[string]any{{
+				"id": "zzzzzzzz", "room_id": "peer-room", "author": "bob",
+				"content": "zebrafish peer hit", "message_type": "message",
+				"timestamp": "2026-04-01T12:00:00", "source_node": "council_hub@10.0.0.9",
+			}},
+			"warnings": []string{},
+		})
+	}))
+	defer srv.Close()
+	reg.HTTPClient = &http.Client{Timeout: 5 * time.Second}
+	reg.PhoenixURL = srv.URL
+
+	res, _, err := reg.handleSearchMessagesCluster(SearchMessagesInput{Query: "zebrafish", ClusterWide: "true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := resultText(res)
+
+	local := strings.Index(text, "zebrafish local hit")
+	peer := strings.Index(text, "zebrafish peer hit")
+	if local < 0 || peer < 0 || local > peer {
+		t.Fatalf("want the local row before the peer row, got:\n%s", text)
+	}
+	if !strings.Contains(text, "[keyword match, council_hub@10.0.0.9]") {
+		t.Errorf("peer row not labelled as a keyword match from its node:\n%s", text)
+	}
+	if !strings.Contains(text, "- [local] ") {
+		t.Errorf("local row must not carry the keyword-match label:\n%s", text)
+	}
+}
+
+func TestClusterSearchSaysHowManyPeerRowsTheLimitDropped(t *testing.T) {
+	reg := setupHandlerTest(t)
+	mustCreateRoom(t, reg.Server, "cut-room")
+	mustPost(t, reg.Server, "cut-room", "alice", "quokka local one")
+	mustPost(t, reg.Server, "cut-room", "alice", "quokka local two")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rows := []map[string]any{}
+		for _, id := range []string{"p1", "p2", "p3"} {
+			rows = append(rows, map[string]any{
+				"id": id, "room_id": "peer-room", "author": "bob",
+				"content": "quokka peer " + id, "message_type": "message",
+				"timestamp": "2026-04-01T12:00:00", "source_node": "council_hub@10.0.0.9",
+			})
+		}
+		json.NewEncoder(w).Encode(map[string]any{"results": rows, "warnings": []string{}})
+	}))
+	defer srv.Close()
+	reg.HTTPClient = &http.Client{Timeout: 5 * time.Second}
+	reg.PhoenixURL = srv.URL
+
+	res, _, err := reg.handleSearchMessagesCluster(SearchMessagesInput{Query: "quokka", Limit: "2", ClusterWide: "true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := resultText(res)
+	if strings.Contains(text, "quokka peer") {
+		t.Errorf("peer rows should be cut by the limit:\n%s", text)
+	}
+	if !strings.Contains(text, "quokka local one") || !strings.Contains(text, "quokka local two") {
+		t.Errorf("both local rows should be shown:\n%s", text)
+	}
+	if !strings.Contains(text, "3 more keyword match(es) from peers not shown (limit 2); raise limit or narrow the query.") {
+		t.Errorf("missing truncation line:\n%s", text)
+	}
+}

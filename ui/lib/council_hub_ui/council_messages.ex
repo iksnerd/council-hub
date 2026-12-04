@@ -4,7 +4,7 @@ defmodule CouncilHubUi.CouncilMessages do
   import Ecto.Query
   import CouncilHubUi.MessageFilters
   alias CouncilHubUi.Repo
-  alias CouncilHubUi.Council.{Room, Message}
+  alias CouncilHubUi.Council.{Room, Message, MentionCursor}
   alias CouncilHubUi.{MessageAnnotations, Timestamps}
 
   def list_messages_for_room(room_id, type_filter \\ "all") do
@@ -222,25 +222,8 @@ defmodule CouncilHubUi.CouncilMessages do
   end
 
   def get_mentions(author, limit \\ 20, project \\ "") do
-    pattern = "%#{author}%"
-
-    # Collapse to live heads (Go GetMentions does the same): a retracted or
-    # superseded-revision mention is excluded entirely, not tombstoned.
-    base =
-      from(m in Message, where: like(m.mentions, ^pattern) and m.mentions != "")
-      |> live_messages()
-
-    base =
-      if project in [nil, ""],
-        do: base,
-        else:
-          from(m in base,
-            where:
-              m.room_id in subquery(from r in Room, where: r.project == ^project, select: r.id)
-          )
-
     Repo.all(
-      from m in base,
+      from m in mention_base(author, project),
         order_by: [desc: m.timestamp],
         limit: ^limit,
         select: %{
@@ -251,5 +234,48 @@ defmodule CouncilHubUi.CouncilMessages do
           timestamp: m.timestamp
         }
     )
+  end
+
+  @doc """
+  The oldest `limit` mentions of `author` this node has not yet delivered, by
+  this node's own cursor, oldest first. Reads only: the Go server advances the
+  cursor when the caller acks the ids it was given.
+  """
+  def get_unseen_mentions(author, limit \\ 20, project \\ "") do
+    key = author |> String.trim() |> String.downcase()
+
+    cursor =
+      Repo.one(from c in MentionCursor, where: c.agent == ^key, select: c.cursor_message_id) || ""
+
+    Repo.all(
+      from m in mention_base(author, project),
+        where: m.id > ^cursor,
+        order_by: [asc: m.id],
+        limit: ^limit,
+        select: %{
+          id: m.id,
+          room_id: m.room_id,
+          author: m.author,
+          content: m.content,
+          timestamp: m.timestamp
+        }
+    )
+  end
+
+  # Collapse to live heads (Go GetMentions does the same): a retracted or
+  # superseded-revision mention is excluded entirely, not tombstoned.
+  defp mention_base(author, project) do
+    pattern = "%#{author}%"
+
+    base =
+      from(m in Message, where: like(m.mentions, ^pattern) and m.mentions != "")
+      |> live_messages()
+
+    if project in [nil, ""],
+      do: base,
+      else:
+        from(m in base,
+          where: m.room_id in subquery(from r in Room, where: r.project == ^project, select: r.id)
+        )
   end
 end

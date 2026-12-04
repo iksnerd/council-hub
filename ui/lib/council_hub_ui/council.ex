@@ -39,6 +39,9 @@ defmodule CouncilHubUi.Council do
   def get_mentions(author, limit \\ 20, project \\ ""),
     do: CouncilHubUi.CouncilMessages.get_mentions(author, limit, project)
 
+  def get_unseen_mentions(author, limit \\ 20, project \\ ""),
+    do: CouncilHubUi.CouncilMessages.get_unseen_mentions(author, limit, project)
+
   # -- Bulk stats --
 
   defdelegate all_room_participant_counts(), to: CouncilHubUi.BulkStats

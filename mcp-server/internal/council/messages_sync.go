@@ -53,8 +53,8 @@ func (s *Server) AdvanceMentionCursor(agent, messageID string) error {
 
 // AckMentions records a delivery receipt for each id and advances the agent's
 // mention cursor to the newest of them, in one transaction. Receipts use
-// INSERT OR IGNORE, so a re-ack keeps the first acked_at. Ids from cluster
-// peers are stored too (ids are globally unique); the rows are node-local.
+// INSERT OR IGNORE, so a re-ack keeps the first acked_at. A node acks only ids
+// of messages it stores: the cursor is over its own ids.
 func (s *Server) AckMentions(agent string, ids []string) error {
 	if len(ids) == 0 {
 		return nil
