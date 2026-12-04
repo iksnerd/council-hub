@@ -1,5 +1,13 @@
 # council-hub-cluster - change log
 
+## 2026-12-04: prefer Tailscale or a stable hostname over a LAN IP (plugin 0.5.7)
+
+- **Trigger:** A two-machine cluster on a LAN IP breaks when DHCP changes the address (see CHANGELOG, commit df4b0be).
+- **Class:** incomplete. The symptom table named a stale `RELEASE_NODE` after a DHCP move but the skill never said how to avoid it.
+- **Change:** Added a sentence after the drift paragraph: for two machines prefer Tailscale (`docs/clustering-tailscale.md`) or a stable hostname over a private LAN IP in `RELEASE_NODE`.
+- **Evidence:** rubric v2, self-scored by the editing agent (not independent): 85 -> 86 (B1 +1; within the 2-point noise band, gate passes). Validator clean before and after. Trigger evals not re-run for this edit; the 2026-10-20 run (9/9 loads, 0/6 false loads) still stands.
+- **Outcome:** Accepted.
+
 ## 2026-10-20: 1.0.0 created
 
 - **Trigger:** Owner asked for a cluster skill if evidence justified it. Room council-hub-mcp-feedback: shadow rooms (#01a0b10c), link_messages cannot cross nodes (#01a0b10b), signal_status proxy (#01a01658), identity drift incident (#019fd0f2), cluster_wide reads (#019fd0e4, corrected by #019fd0ee), split cluster via cookie rotation.

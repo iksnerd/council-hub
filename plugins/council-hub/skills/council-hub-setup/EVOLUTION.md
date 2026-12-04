@@ -1,5 +1,13 @@
 # council-hub-setup — change log
 
+## 2026-12-04: Tailscale or a stable hostname as the two-machine cluster default (plugin 0.5.7)
+
+- **Trigger:** A two-machine cluster on a LAN IP breaks when DHCP changes the address (see CHANGELOG, commit df4b0be).
+- **Class:** incomplete. The clustering paragraph said `RELEASE_NODE` needs "a reachable IP" and only said to read `docs/clustering-tailscale.md`, which steered readers to a LAN IP.
+- **Change:** `RELEASE_NODE` now carries "a reachable address"; for two machines the skill recommends Tailscale by default, or at least a stable hostname, and says a LAN-IP node name breaks when DHCP moves it.
+- **Evidence:** rubric v2, self-scored by the editing agent (not independent): 82 -> 83 (B1 +1: the default and its reason; within the 2-point noise band, gate passes). Validator clean before and after. Trigger evals not re-run for this edit; the 2026-10-20 run (9/9 loads, 0/6 false loads) still stands.
+- **Outcome:** Accepted.
+
 ## 2026-10-20: v0.63.0 sweep, bind-mount hazard and -backup
 
 - **Trigger:** Owner request 'improve our skills marketplace'; CHANGELOG [0.63.0], README and DOCKERHUB volume warnings.
