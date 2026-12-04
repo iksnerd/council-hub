@@ -14,6 +14,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ### Fixed
 - `get_mentions(ack=true)` in a cluster no longer loses mentions. Each node keeps its own cursor over its own mentions, peers return their unseen ones oldest first, and each id is acked on the node it came from, so a peer's older mentions and a node with a fast clock can no longer be skipped. Delivery is at-least-once. Needs every node on this release.
 - A write to a room whose owner node is no longer connected (`post_to_room`, `signal_status`, `pin_message`) fails at once with "room X is owned by node N, which is not connected ... Nothing was written." instead of waiting out the forward deadline.
+- A peer can no longer push a node's mention cursor past real mentions: `ack_mentions` ignores ids the node does not store, and acks nothing when none match.
 - A room that is not found while known peers are disconnected now names them and says not to create it, instead of suggesting `get_or_create_room`, which would have made a local shadow of a room that lives on the missing peer.
 - The peer room lookup asks for 100 rooms, not 50, so a short id that matches many rooms still finds the one asked for.
 - `get_mentions(ack=true)` against a peer on the previous release shows that peer's newest mentions on every call, never acks them, and says so; a peer without the ack route is a warning, not an error.

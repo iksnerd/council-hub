@@ -53,19 +53,14 @@ func (s *Server) AdvanceMentionCursor(agent, messageID string) error {
 
 // AckMentions records a delivery receipt for each id and advances the agent's
 // mention cursor to the newest of them, in one transaction. Receipts use
-// INSERT OR IGNORE, so a re-ack keeps the first acked_at. A node acks only ids
-// of messages it stores: the cursor is over its own ids.
+// INSERT OR IGNORE, so a re-ack keeps the first acked_at. The cursor is over
+// this node's own ids, so ids of messages this node does not store are
+// ignored: a caller must not be able to push the cursor past real mentions.
 func (s *Server) AckMentions(agent string, ids []string) error {
 	if len(ids) == 0 {
 		return nil
 	}
 	key := mentionAgentKey(agent)
-	newest := ids[0]
-	for _, id := range ids {
-		if id > newest {
-			newest = id
-		}
-	}
 	s.Mu.Lock()
 	defer s.Mu.Unlock()
 	tx, err := s.DB.Begin()
@@ -73,7 +68,37 @@ func (s *Server) AckMentions(agent string, ids []string) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	for _, id := range ids {
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	rows, err := tx.Query(`SELECT id FROM messages WHERE id IN (`+strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+`)`, args...)
+	if err != nil {
+		return err
+	}
+	var storedIDs []string
+	newest := ""
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		storedIDs = append(storedIDs, id)
+		if id > newest {
+			newest = id
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(storedIDs) == 0 {
+		return nil
+	}
+	for _, id := range storedIDs {
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO mention_acks (agent, message_id, acked_at) VALUES (?, ?, CURRENT_TIMESTAMP)`, key, id); err != nil {
 			return err
 		}
