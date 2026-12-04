@@ -204,7 +204,7 @@ func (m *Manager) fail(cfg Config, err error) {
 }
 
 func (m *Manager) run(ctx context.Context, node Node, cfg Config) {
-	defer node.Close()
+	defer func() { _ = node.Close() }()
 	if err := node.Start(); err != nil {
 		m.fail(cfg, err)
 		return
@@ -249,7 +249,7 @@ func (m *Manager) run(ctx context.Context, node Node, cfg Config) {
 		if ctx.Err() == nil {
 			m.fail(cfg, err)
 		}
-		ln.Close()
+		_ = ln.Close()
 		return
 	}
 	srv := &http.Server{
