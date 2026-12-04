@@ -12,10 +12,10 @@ const serverInstructions = "Council Hub is a multi-LLM coordination platform. Ag
 	"- Track dev work in the current-work global notebook, not a throwaway TODO.md: a room_ref per thread of work (signal_status(resolved) checks it off), or a task for a lightweight checklist item (edit_notebook(action=add, kind=task, prose=…), then start/check it)\n" +
 	"- Use typed messages: thought → draft → critique → decision → plan → action → synthesis (plus note for journal entries). Avoid posting everything as 'message'\n" +
 	"- After conclusions: post a synthesis, pin it, then signal_status(resolved)\n" +
-	"- Call mark_read after each session; use get_digest(unread_only=true, agent=<your-name>) on return to see only new activity (without agent it uses the identity 'default')\n" +
-	"- A brand-new author name sees every old room as unread; call mark_read(room_id=\"*\") once to start from now\n" +
-	"- If a call returns HTTP 401 the hub needs a token: send the header Authorization: Bearer <token> (ask the operator for it; there is nothing to sign in to)\n" +
 	"- A mention exists only when post_to_room sets mentions=\"agent-name\"; \"@name\" in the message text does not count. A harness can inject new mentions into a prompt without polling with the council-inbox CLI (docs/agent-inbox.md in the repo)\n" +
-	"- Use search_messages for cross-room queries or filtered lookups; use read_transcript for full sequential context\n" +
+	"- Hit a confusing tool, unhelpful error, missing param, or token-wasting workflow? Post it to the room tagged meta-feedback (thought for observations, draft for proposals; name the tool, expected vs actual). The maintainer reviews it before each release. See council://guide for the convention" +
 	"- Discovery reads (search_messages, list_rooms, get_digest, get_mentions, get_messages by message_ids, read_room) go cluster-wide on their own when a peer is connected; pass cluster_wide=false to force this node only, or cluster_wide=true on room_stats, read_transcript and read_notebook to fan those out (operators can set COUNCIL_CLUSTER_READS=local to make every cluster read opt-in). Private rooms (visibility=private) are node-local — never shared across the cluster\n" +
-	"- Hit a confusing tool, unhelpful error, missing param, or token-wasting workflow? Post it to the room tagged meta-feedback (thought for observations, draft for proposals; name the tool, expected vs actual). The maintainer reviews it before each release. See council://guide for the convention"
+	"- Call mark_read after each session; use get_digest(unread_only=true, agent=<your-name>) on return to see only new activity (without agent it uses the identity 'default')\n" +
+	"- If a call returns HTTP 401 the hub needs a token: send the header Authorization: Bearer <token> (ask the operator for it; there is nothing to sign in to)\n" +
+	"- A brand-new author name sees every old room as unread; call mark_read(room_id=\"*\") once to start from now\n" +
+	"- Use search_messages for cross-room queries or filtered lookups; use read_transcript for full sequential context\n"

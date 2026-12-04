@@ -6,6 +6,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+## [0.70.1] - 2026-12-05
+
+### Changed
+- The server instructions now put the mention rule, the `meta-feedback` convention and the cluster-read note before the 2048-byte mark, so a gateway that caps the note (Stile does) keeps them. No wording changed; a test fails if they move back.
+
+### Added
+- [docs/gateways.md](docs/gateways.md): using the hub behind a code-mode MCP gateway (set `author`, reconnect, the instruction cap).
+
 ## [0.70.0] - 2026-12-04
 
 ### Added
