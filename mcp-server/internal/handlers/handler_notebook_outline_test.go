@@ -557,7 +557,7 @@ func TestOutlineLevelClipsLongTaskLabels(t *testing.T) {
 	if !strings.Contains(resultText(clipped), "Short opening sentence.") {
 		t.Error("clipped label lost its first sentence")
 	}
-	if strings.Contains(resultText(clipped), strings.Repeat("then a great deal more incident detail ", 5)) {
+	if strings.Contains(resultText(clipped), strings.Repeat("then a great deal more incident detail ", 20)) {
 		t.Error("clipped label still carries the body")
 	}
 }
@@ -586,6 +586,46 @@ func TestOutlineStatusFilter(t *testing.T) {
 	if !strings.Contains(resultText(all), "DONEITEM") {
 		t.Error("omitting status should keep everything (pre-existing behaviour)")
 	}
+}
+
+func TestOutlineLevelTaskLabelLimit(t *testing.T) {
+	read := func(t *testing.T, prose string) string {
+		reg := setupHandlerTest(t)
+		editNotebook(t, reg, EditNotebookInput{Action: "create", NotebookID: "wl"})
+		mustAddEntry(t, reg, EditNotebookInput{NotebookID: "wl", Kind: "task", Prose: prose})
+		res, _, _ := reg.handleReadNotebook(context.Background(), nil, ReadNotebookInput{NotebookID: "wl", Level: "1"})
+		return resultText(res)
+	}
+
+	t.Run("350 char task survives whole", func(t *testing.T) {
+		label := "SHIPPED the fix. " + strings.Repeat("x", 320) + " REMAINS the rollout"
+		out := read(t, label)
+		if !strings.Contains(out, label) || strings.Contains(out, "clipped;") {
+			t.Errorf("task under the limit was clipped:\n%s", out)
+		}
+	})
+	t.Run("900 char task clips at a word boundary with an entry hint", func(t *testing.T) {
+		out := read(t, strings.Repeat("alpha beta ", 82))
+		if !strings.Contains(out, "alpha …") && !strings.Contains(out, "beta …") {
+			t.Errorf("expected a word-boundary cut with an ellipsis:\n%s", out)
+		}
+		if strings.Contains(out, strings.Repeat("alpha beta ", 40)) {
+			t.Errorf("task kept more than the limit:\n%s", out)
+		}
+		if !strings.Contains(out, "read_notebook entry_id=") {
+			t.Errorf("clipped task does not point at the full read:\n%s", out)
+		}
+	})
+	t.Run("prose clipping is unchanged", func(t *testing.T) {
+		reg := setupHandlerTest(t)
+		editNotebook(t, reg, EditNotebookInput{Action: "create", NotebookID: "wl"})
+		mustAddEntry(t, reg, EditNotebookInput{NotebookID: "wl", Prose: "# Title\nBODYTEXT line"})
+		res, _, _ := reg.handleReadNotebook(context.Background(), nil, ReadNotebookInput{NotebookID: "wl", Level: "1"})
+		text := resultText(res)
+		if !strings.Contains(text, "# Title") || strings.Contains(text, "BODYTEXT") {
+			t.Errorf("prose entry not collapsed to its heading:\n%s", text)
+		}
+	})
 }
 
 func TestClipLabel(t *testing.T) {

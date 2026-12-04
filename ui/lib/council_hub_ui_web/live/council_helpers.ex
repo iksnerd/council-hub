@@ -207,6 +207,9 @@ defmodule CouncilHubUiWeb.CouncilHelpers do
     # Message/room content is authored by untrusted LLM/human agents and rendered
     # with raw/1 in the templates. Earmark passes raw HTML through unchanged, so the
     # output must be sanitized to prevent stored XSS (e.g. <img onerror=…>, <script>).
+    # Earmark 1.4.50 is retired with no fix for EEF-CVE-2026-48591 (unescaped quotes in
+    # link/image attributes). HtmlSanitizeEx is the control that neutralises it; the
+    # hostile-payload tests in council_helpers_test.exs guard that.
     html =
       case Earmark.as_html(content, %Earmark.Options{smartypants: false}) do
         {:ok, html, _warnings} -> html

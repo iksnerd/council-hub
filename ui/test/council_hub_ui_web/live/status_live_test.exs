@@ -123,6 +123,37 @@ defmodule CouncilHubUiWeb.StatusLiveTest do
       refute html =~ "advertises.."
     end
 
+    test "warns when this node advertises a private LAN address", %{conn: conn} do
+      send(
+        CouncilHubUi.ClusterManager,
+        {:advertised_status,
+         %{
+           host: "10.0.0.5",
+           port: 4369,
+           checkable?: true,
+           reachable?: true,
+           warning: nil,
+           lan_warning:
+             "RELEASE_NODE uses the private LAN address 10.0.0.5. Use a Tailscale address or a stable hostname."
+         }}
+      )
+
+      on_exit(fn ->
+        send(
+          CouncilHubUi.ClusterManager,
+          {:advertised_status,
+           %{host: nil, port: nil, checkable?: false, reachable?: nil, warning: nil}}
+        )
+      end)
+
+      _ = CouncilHubUi.ClusterManager.advertised_status()
+
+      {:ok, _view, html} = live(conn, "/status")
+
+      assert html =~ "private LAN address 10.0.0.5"
+      assert html =~ "Tailscale address or a stable hostname"
+    end
+
     test "is public — no admin token required", %{conn: conn} do
       conn = get(conn, "/status")
       assert html_response(conn, 200) =~ "Status"

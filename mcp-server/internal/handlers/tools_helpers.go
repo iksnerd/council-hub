@@ -396,7 +396,7 @@ func arrayProp(desc string) map[string]any {
 	return map[string]any{
 		"type":        "array",
 		"items":       map[string]any{"type": "string"},
-		"description": desc + " (Accepts a JSON array of strings or ONE comma-separated string.)",
+		"description": desc + " (JSON array of strings or ONE comma-separated string; quote either.)",
 	}
 }
 

@@ -408,7 +408,12 @@ func roomCopyWins(cand, cur ClusterRoomResult) bool {
 // peerRoomBeatsLocal asks the cluster for the room and reports whether some
 // other node holds a copy that beats the local one (roomCopyWins).
 func (r *Registry) peerRoomBeatsLocal(room council.Room) bool {
-	raw, _, err := r.clusterCall("list_rooms", map[string]any{"search": room.ID})
+	raw, _, err := r.clusterCall("list_rooms", map[string]any{
+		"search": room.ID,
+		// The search matches substrings, so the exact room may sit past a
+		// default page of 50.
+		"limit": strconv.Itoa(peerListClamp),
+	})
 	if err != nil {
 		return false
 	}

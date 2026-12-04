@@ -187,6 +187,20 @@ func (r *Registry) proxyPostToRoom(owner string, in internalPostRequest) (postOu
 	}, nil
 }
 
+// ownerOfflineError returns the fail-fast message for a write whose owner is
+// known but not connected, or "" when the write can be forwarded. It asks
+// Phoenix afresh instead of using the cached node count: a cache that is up to
+// nodeCountTTL old would refuse a write to a peer that has just reconnected. A
+// failed lookup returns "" so the forward is still attempted and reports its
+// own error.
+func (r *Registry) ownerOfflineError(roomID, owner string) string {
+	_, missing, failed := r.fetchClusterNodeCount()
+	if failed || !containsString(missing, owner) {
+		return ""
+	}
+	return fmt.Sprintf("Error: room '%s' is owned by node %s, which is not connected; reads of this node still work. Nothing was written.", roomID, owner)
+}
+
 // Remedies for remoteRoomNote, matching what the calling tool can actually offer.
 const (
 	remedyClusterRead = "retry with cluster_wide=true"

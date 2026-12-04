@@ -89,6 +89,9 @@ func (r *Registry) handleSignalStatus(ctx context.Context, req *mcp.CallToolRequ
 	// 404'd, leaving the Knowledge Linter flagging work that was already finished.
 	if _, err := r.Server.GetRoom(args.RoomID); err != nil {
 		if owner, lerr := r.locateRoomOwner(args.RoomID); lerr == nil && owner != "" {
+			if offline := r.ownerOfflineError(args.RoomID, owner); offline != "" {
+				return msg(offline)
+			}
 			if perr := r.proxyStatusUpdate(owner, args.RoomID, args.Status); perr != nil {
 				return msg(fmt.Sprintf("Error: room '%s' is owned by cluster node '%s' but the status change could not be forwarded: %s", args.RoomID, owner, perr.Error()))
 			}

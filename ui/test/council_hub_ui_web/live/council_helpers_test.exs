@@ -118,6 +118,38 @@ defmodule CouncilHubUiWeb.CouncilHelpersTest do
     refute String.contains?(html, "<script")
   end
 
+  # EEF-CVE-2026-48591: Earmark leaves quotes in link/image attributes unescaped.
+  # The sanitizer must leave no event-handler attribute, script tag or javascript: URL.
+  describe "render_markdown hostile payloads (EEF-CVE-2026-48591)" do
+    @hostile_payloads [
+      {"link title quote breakout", ~s{[x](http://a.test "t\\" onmouseover=\\"alert(1)")}},
+      {"link title quote breakout, onfocus",
+       ~s{[x](http://a.test "t\\" autofocus onfocus=\\"alert(1)")}},
+      {"link destination quote breakout", ~s{[x](<http://a.test/" onmouseover="alert(1)>)}},
+      {"image alt quote breakout", ~s{![a" onerror="alert(1)](http://a.test/i.png)}},
+      {"image title quote breakout", ~s{![a](http://a.test/i.png "t\\" onerror=\\"alert(1)")}},
+      {"javascript: link", "[x](javascript:alert(1))"},
+      {"raw img onerror", "<img src=x onerror=alert(1)>"},
+      {"raw script", "<script>alert(1)</script>"},
+      {"autolink with quote", ~s{<http://a.test/"onmouseover="alert(1)>}}
+    ]
+
+    for {name, payload} <- @hostile_payloads do
+      test "neutralises #{name}" do
+        html = CouncilHelpers.render_markdown(unquote(payload))
+
+        refute html =~ "<script"
+        refute html =~ ~r/javascript:/i
+
+        # Judge attributes the way a browser does: ignore text inside quoted values.
+        for [tag] <- Regex.scan(~r/<\w+(?:[^>"']|"[^"]*"|'[^']*')*>/, html) do
+          unquoted = Regex.replace(~r/"[^"]*"|'[^']*'/, tag, "")
+          refute unquoted =~ ~r/\son\w+\s*=/i, "event handler attribute in #{tag}"
+        end
+      end
+    end
+  end
+
   test "render_markdown keeps safe markdown after sanitizing" do
     html = CouncilHelpers.render_markdown("**bold** and [link](/local-path)")
     assert String.contains?(html, "<strong>bold</strong>")

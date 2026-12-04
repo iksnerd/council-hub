@@ -186,6 +186,7 @@ defmodule CouncilHubUiWeb.StatusLive do
         "RELEASE_NODE/COUNCIL_NODE_NAME to the correct one."
     )
     |> maybe(advertised.warning != nil, as_sentence(advertised.warning || ""))
+    |> maybe(advertised[:lan_warning] != nil, as_sentence(advertised[:lan_warning] || ""))
     |> Enum.reverse()
   end
 

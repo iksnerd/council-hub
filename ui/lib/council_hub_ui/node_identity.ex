@@ -112,9 +112,23 @@ defmodule CouncilHubUi.NodeIdentity do
   def status do
     case registered_host() do
       nil -> status(nil, nil, false)
-      registered -> status(registered, current_ip(), drift_check_enabled?())
+      registered -> status(registered, current_ip(), drift_check_enabled?() and not bridged?())
     end
   end
+
+  @doc """
+  True when this process sits in a container's bridge network: it is containerised
+  and its measured address is in Docker's `172.16.0.0/12` range. There the measured
+  address is the container's own and can never equal the host address that
+  `RELEASE_NODE` advertises, so an opted-in `COUNCIL_NODE_DRIFT_CHECK=1` would
+  report permanent drift on a healthy node. A container sharing the host's
+  network namespace measures a LAN address and is not affected.
+  """
+  def bridged_container?(current, containerised?) do
+    containerised? and private_range(current) == :rfc1918_172
+  end
+
+  defp bridged?, do: bridged_container?(current_ip(), File.exists?("/.dockerenv"))
 
   @doc """
   Pure form: decide drift from the three inputs, with no VM or environment
@@ -269,11 +283,13 @@ defmodule CouncilHubUi.NodeIdentity do
   def advertised_status, do: advertised_status(registered_host(), epmd_port(), &probe/2)
 
   @doc "Pure form: the three inputs, no VM or environment reads. See `advertised_status/0`."
-  def advertised_status(host, port, probe)
-
-  def advertised_status(nil, _port, _probe), do: unknown_advertisement(nil)
-
   def advertised_status(host, port, probe) do
+    host |> reachability(port, probe) |> Map.put(:lan_warning, lan_warning(host))
+  end
+
+  defp reachability(nil, _port, _probe), do: unknown_advertisement(nil)
+
+  defp reachability(host, port, probe) do
     if loopback?(host) do
       # A loopback RELEASE_NODE is unreachable to peers by construction, and
       # the /status doctor already says so. Probing it would succeed and imply
@@ -306,6 +322,31 @@ defmodule CouncilHubUi.NodeIdentity do
       nil -> 4369
       "" -> 4369
       port -> String.to_integer(port)
+    end
+  end
+
+  # A private LAN address works until DHCP moves the host, then every peer's
+  # link to this node breaks while the node still reports itself healthy.
+  defp lan_warning(nil), do: nil
+
+  defp lan_warning(host) do
+    if private_range(host) != nil do
+      "RELEASE_NODE uses the private LAN address #{host}, which stops working whenever " <>
+        "DHCP gives this host a new one. Use a Tailscale address (the 100.64/10 range) or a " <>
+        "stable hostname instead."
+    end
+  end
+
+  # Only dotted IPv4 literals are classified: a hostname never parses, and
+  # loopback and Tailscale (the 100.64/10 range) fall outside every private range.
+  defp private_range(nil), do: nil
+
+  defp private_range(host) do
+    case :inet.parse_ipv4_address(String.to_charlist(host)) do
+      {:ok, {10, _, _, _}} -> :rfc1918_10
+      {:ok, {172, second, _, _}} when second in 16..31 -> :rfc1918_172
+      {:ok, {192, 168, _, _}} -> :rfc1918_192
+      _ -> nil
     end
   end
 

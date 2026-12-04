@@ -8,13 +8,20 @@ defmodule CouncilHubUi.SeedDoctor do
 
   @probe_timeout 2_000
 
-  @doc "Classify each configured seed, probing over HTTP."
-  def check(seeds, peers), do: check(seeds, peers, &probe/1)
+  @doc "Classify each configured seed, probing over HTTP and the distribution port."
+  def check(seeds, peers), do: check(seeds, peers, &probe/1, [], &dist_port_open?/1)
 
   @doc """
   Classify each configured seed. Returns [] when there is nothing to diagnose.
+
+  `dist_port_open?` takes the seed's reported node name and says whether its
+  port mapper entry and distribution port both accept a TCP connection. It runs
+  only for an otherwise-undialable seed with no logged rejection: a link that
+  fails although both ports answer means the handshake itself was refused. The
+  default never probes, so the pure form stays free of network access.
   """
-  def check(seeds, peers, probe, rejected_hosts \\ []) when is_function(probe, 1) do
+  def check(seeds, peers, probe, rejected_hosts \\ [], dist_port_open? \\ fn _ -> false end)
+      when is_function(probe, 1) and is_function(dist_port_open?, 1) do
     # A cluster with any peer connected is not the failure this looks for, and
     # a healthy node must not issue a probe every tick for the rest of its life.
     if peers == [] do
@@ -22,6 +29,7 @@ defmodule CouncilHubUi.SeedDoctor do
       |> seed_hosts()
       |> Enum.map(&classify(&1, probe))
       |> Enum.map(&apply_rejection(&1, rejected_hosts))
+      |> Enum.map(&apply_handshake_signal(&1, dist_port_open?))
     else
       []
     end
@@ -76,6 +84,16 @@ defmodule CouncilHubUi.SeedDoctor do
     end
   end
 
+  defp apply_handshake_signal(%{status: :undialable} = finding, dist_port_open?) do
+    if dist_port_open?.(finding.reported_node) do
+      finding(finding.seed, finding.host, finding.reported_node, :handshake_refused)
+    else
+      finding
+    end
+  end
+
+  defp apply_handshake_signal(finding, _dist_port_open?), do: finding
+
   defp finding(seed, host, reported, status) do
     %{
       seed: seed,
@@ -95,6 +113,12 @@ defmodule CouncilHubUi.SeedDoctor do
   defp message(host, _reported, :cookie_mismatch) do
     "seed #{host} tried to connect and was rejected for a different cookie. Set " <>
       "RELEASE_COOKIE to the same value on both nodes"
+  end
+
+  defp message(host, _reported, :handshake_refused) do
+    "seed #{host} answers on the Erlang port mapper and distribution port, but the " <>
+      "handshake is refused (cookie mismatch?). Check that RELEASE_COOKIE is the same " <>
+      "on both nodes, and recreate the peer with the right one if it was rebuilt"
   end
 
   defp message(host, reported, :undialable) do
@@ -132,6 +156,35 @@ defmodule CouncilHubUi.SeedDoctor do
     e -> {:error, e}
   end
 
+  @doc """
+  Whether the port mapper lists `reported_node` and its distribution port accepts
+  a TCP connection. Both answering while `Node.connect/1` still fails is the
+  signature of a refused handshake; the node name or cookie is then what differs.
+  """
+  def dist_port_open?(reported_node) when is_binary(reported_node) do
+    with [name, host] <- String.split(reported_node, "@", parts: 2),
+         {:port, port, _version} <-
+           :erl_epmd.port_please(
+             String.to_charlist(name),
+             String.to_charlist(host),
+             @probe_timeout
+           ),
+         {:ok, socket} <-
+           :gen_tcp.connect(
+             String.to_charlist(host),
+             port,
+             [:binary, active: false],
+             @probe_timeout
+           ) do
+      :gen_tcp.close(socket)
+      true
+    else
+      _ -> false
+    end
+  end
+
+  def dist_port_open?(_reported_node), do: false
+
   @doc "The /health URL used to probe a seed host. Port from COUNCIL_PEER_MCP_PORT."
   def probe_url(host) do
     port = System.get_env("COUNCIL_PEER_MCP_PORT") || "3001"
@@ -155,10 +208,11 @@ defmodule CouncilHubUi.SeedDoctor do
   end
 
   defp order(:cookie_mismatch), do: 0
-  defp order(:stale_name), do: 1
-  defp order(:undialable), do: 2
-  defp order(:no_node_name), do: 3
-  defp order(_), do: 4
+  defp order(:handshake_refused), do: 1
+  defp order(:stale_name), do: 2
+  defp order(:undialable), do: 3
+  defp order(:no_node_name), do: 4
+  defp order(_), do: 5
 
   defp parse_node(body) do
     case Jason.decode(to_string(body)) do

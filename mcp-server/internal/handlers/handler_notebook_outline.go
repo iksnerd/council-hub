@@ -23,8 +23,10 @@ type EditNotebookInput struct {
 	Project    string `json:"project"`
 	Title      string `json:"title"`
 	EntryID    string `json:"entry_id"`
-	Kind       string `json:"kind"`
-	RefID      string `json:"ref_id"`
+	// EntryIDs (start, check, uncheck) is the batch counterpart to EntryID.
+	EntryIDs string `json:"entry_ids"`
+	Kind     string `json:"kind"`
+	RefID    string `json:"ref_id"`
 	// RoomID is an accepted alias for RefID. For kind=room_ref the value *is* a
 	// room id, and room_id is what every room-scoped tool calls it — so it is
 	// the spelling an agent carries in from the call it just made (#01a0b156).
@@ -58,7 +60,7 @@ var completionMarkerRe = regexp.MustCompile(`(?i)^\s*(\[x\]|✅|done\b|complete(
 // the caller meant "remove this entry" and got "delete the notebook".
 func foreignArgs(args EditNotebookInput) string {
 	type field struct{ name, val string }
-	whole := []field{{"entry_id", args.EntryID}, {"ref_id", args.RefID}, {"room_id", args.RoomID},
+	whole := []field{{"entry_id", args.EntryID}, {"entry_ids", args.EntryIDs}, {"ref_id", args.RefID}, {"room_id", args.RoomID},
 		{"ref_ids", args.RefIDs}, {"prose", args.Prose}, {"kind", args.Kind}, {"after_entry_id", args.AfterEntryID}}
 	switch args.Action {
 	case "delete", "restore", "purge":
@@ -77,6 +79,9 @@ func foreignArgs(args EditNotebookInput) string {
 				return fmt.Sprintf("Error: action=create takes notebook_id, project and title, not %s.", f.name)
 			}
 		}
+	}
+	if args.EntryIDs != "" && args.Action != "start" && args.Action != "check" && args.Action != "uncheck" {
+		return fmt.Sprintf("Error: entry_ids applies to action=start, check or uncheck, not %s.", args.Action)
 	}
 	if args.ProseAppend != "" && args.Action != "update" {
 		return fmt.Sprintf("Error: prose_append applies to action=update, not %s.", args.Action)
@@ -425,20 +430,22 @@ func (r *Registry) handleEditNotebook(ctx context.Context, req *mcp.CallToolRequ
 		return msg(fmt.Sprintf("Entry %s updated.%s", args.EntryID, countsNote(n, n)))
 
 	case "start", "check", "uncheck":
+		if args.EntryID != "" && args.EntryIDs != "" {
+			return msg("Error: pass entry_id or entry_ids, not both.")
+		}
+		status := map[string]string{"start": "doing", "check": "done", "uncheck": "open"}[args.Action]
+		label := map[string]string{"doing": "in progress 🔄", "done": "done ☑", "open": "open ☐"}[status]
+		actor := leaseOwner(req, args)
+		if args.EntryIDs != "" {
+			return msg(r.setTaskStatusBatch(args.EntryIDs, status, label, actor))
+		}
 		if args.EntryID == "" {
 			return msg("Error: entry_id is required.")
 		}
-		status := map[string]string{"start": "doing", "check": "done", "uncheck": "open"}[args.Action]
 		n := r.entryCount(r.notebookOf(args.NotebookID, args.EntryID))
-		actor := leaseOwner(req, args)
-		before, _ := r.Server.TaskLeaseInfo(args.EntryID)
-		if err := r.Server.SetTaskStatusAs(args.EntryID, status, actor); err != nil {
+		if err := r.setTaskStatus(args.EntryID, status, actor); err != nil {
 			return msg(fmt.Sprintf("Error: %s", err.Error()))
 		}
-		if status == "done" && !before.LeaseUntil.IsZero() {
-			r.leaseNote(before, actor, fmt.Sprintf("finished task %s: %s", args.EntryID, clipLabel(strings.TrimSpace(before.Label))))
-		}
-		label := map[string]string{"doing": "in progress 🔄", "done": "done ☑", "open": "open ☐"}[status]
 		return msg(fmt.Sprintf("Task %s marked %s.%s", args.EntryID, label, countsNote(n, n)))
 
 	case "claim", "renew", "release":
@@ -471,6 +478,44 @@ func (r *Registry) handleEditNotebook(ctx context.Context, req *mcp.CallToolRequ
 	default:
 		return msg(fmt.Sprintf("Error: unknown action '%s'. Valid actions: create, add, update, start, check, uncheck, claim, renew, release, remove, move, delete, restore, purge.", args.Action))
 	}
+}
+
+// setTaskStatus moves one task and, when it finishes a leased task, notes the
+// room the task belongs to.
+func (r *Registry) setTaskStatus(entryID, status, actor string) error {
+	before, _ := r.Server.TaskLeaseInfo(entryID)
+	if err := r.Server.SetTaskStatusAs(entryID, status, actor); err != nil {
+		return err
+	}
+	if status == "done" && !before.LeaseUntil.IsZero() {
+		r.leaseNote(before, actor, fmt.Sprintf("finished task %s: %s", entryID, clipLabel(strings.TrimSpace(before.Label))))
+	}
+	return nil
+}
+
+// setTaskStatusBatch moves each listed task independently, so one unknown ID or
+// a lease held by someone else refuses only that entry. It reports one line per
+// ID and a count.
+func (r *Registry) setTaskStatusBatch(entryIDs, status, label, actor string) string {
+	ids := splitIDList(entryIDs)
+	if len(ids) == 0 {
+		return "Error: entry_ids contained no usable IDs."
+	}
+	var lines []string
+	moved := 0
+	for _, id := range ids {
+		full, err := r.Server.ResolveEntryID(id)
+		if err == nil {
+			err = r.setTaskStatus(full, status, actor)
+		}
+		if err != nil {
+			lines = append(lines, fmt.Sprintf("- %s: Error: %s", id, err.Error()))
+			continue
+		}
+		moved++
+		lines = append(lines, fmt.Sprintf("- %s: ok", full))
+	}
+	return fmt.Sprintf("%s\n%d of %d tasks marked %s.", strings.Join(lines, "\n"), moved, len(ids), label)
 }
 
 // entryAnchors lists, per action, which inputs address a notebook entry and so
@@ -748,7 +793,9 @@ func renderTask(b *strings.Builder, e council.OutlineEntry, level int, today str
 	}
 	label := strings.ReplaceAll(strings.TrimSpace(e.Prose), "\n", " ")
 	if level > 0 {
-		label = clipLabel(label)
+		if clipped, ok := clipTaskLabel(label); ok {
+			label = clipped + fmt.Sprintf(" (clipped; read_notebook entry_id=%s for the full text)", e.ID)
+		}
 	}
 	fmt.Fprintf(b, "- %s %s%s *(entry %s)*\n", box, label, taskMeta(e, today, now), e.ID)
 }
@@ -796,21 +843,40 @@ func clipLabel(s string) string {
 	if i := strings.Index(s, ". "); i > 0 && i+1 < clipLabelMax {
 		return s[:i+1] + " …"
 	}
-	if len(s) > clipLabelMax {
-		cut := clipLabelMax
-		if j := strings.LastIndex(s[:clipLabelMax], " "); j > clipLabelMax/2 {
-			cut = j
-		}
-		// Never cut inside a multi-byte rune.
-		for cut > 0 && !utf8.RuneStart(s[cut]) {
-			cut--
-		}
-		return strings.TrimRight(s[:cut], " ,;:") + " …"
+	if clipped, ok := clipAtWord(s, clipLabelMax); ok {
+		return clipped
 	}
 	return s
 }
 
 const clipLabelMax = 140
+
+// clipTaskLabel clips a task label at a word boundary near taskLabelMax bytes.
+// Unlike clipLabel it does not stop at the first sentence: a task is one line
+// of state ("SHIPPED ... REMAINS ..."), and the part that matters is often
+// after the first full stop. ok reports whether the label was clipped.
+func clipTaskLabel(s string) (string, bool) {
+	return clipAtWord(s, taskLabelMax)
+}
+
+const taskLabelMax = 400
+
+// clipAtWord cuts s to at most max bytes, at the last space in the back half
+// when there is one, and appends an ellipsis. ok is false when s already fits.
+func clipAtWord(s string, max int) (string, bool) {
+	if len(s) <= max {
+		return s, false
+	}
+	cut := max
+	if j := strings.LastIndex(s[:max], " "); j > max/2 {
+		cut = j
+	}
+	// Never cut inside a multi-byte rune.
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return strings.TrimRight(s[:cut], " ,;:") + " …", true
+}
 
 func refNoun(kind string) string {
 	if kind == "room_ref" {

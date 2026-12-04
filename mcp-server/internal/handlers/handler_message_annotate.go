@@ -45,6 +45,9 @@ func (r *Registry) handlePinMessage(ctx context.Context, req *mcp.CallToolReques
 	// locally and leaving the caller to guess where the write went.
 	if _, gerr := r.Server.GetRoom(args.RoomID); gerr != nil {
 		if owner, lerr := r.locateRoomOwner(args.RoomID); lerr == nil && owner != "" {
+			if offline := r.ownerOfflineError(args.RoomID, owner); offline != "" {
+				return msg(offline)
+			}
 			out, perr := r.proxyPinMessage(owner, args.RoomID, args.MessageID, args.Force, args.Author)
 			if errors.Is(perr, errPeerLacksEndpoint) {
 				return msg(fmt.Sprintf("Error: room '%s' lives on cluster node '%s', which runs an older version that cannot take a forwarded pin. Nothing was changed. Use post_to_room(pin=true), or run pin_message from a session on that node.", args.RoomID, owner))

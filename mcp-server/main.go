@@ -48,6 +48,8 @@ type nodeIdentityInfo struct {
 // CouncilHubUi.SeedDoctor. Status is one of stale_name (the seed answers under
 // a node name whose address it no longer holds — the peer must restart),
 // cookie_mismatch (a peer dialed this node and the BEAM rejected its cookie),
+// handshake_refused (the seed's port mapper and distribution port accept a
+// connection but the handshake is refused — most likely a cookie mismatch),
 // undialable (name and address agree but no link formed — cookie or ports),
 // no_node_name (answered without reporting one, e.g. COUNCIL_UI=off) or
 // unreachable (no answer at all).
@@ -74,13 +76,16 @@ type seedStatusInfo struct {
 // Phoenix side opens a connection to its own advertised host:EPMD port, which
 // under bridge networking leaves the container and comes back through the
 // published port: the same path a peer takes. Warning is empty when reachable,
-// when not distributed, and for a loopback advertisement.
+// when not distributed, and for a loopback advertisement. LanWarning is
+// separate: it is set when the advertised address is a private LAN one (RFC1918),
+// which stops working whenever DHCP moves the host, even while it is reachable now.
 type advertisedInfo struct {
-	Host      string `json:"host"`
-	Port      int    `json:"port"`
-	Checkable bool   `json:"checkable?"`
-	Reachable bool   `json:"reachable?"`
-	Warning   string `json:"warning"`
+	Host       string `json:"host"`
+	Port       int    `json:"port"`
+	Checkable  bool   `json:"checkable?"`
+	Reachable  bool   `json:"reachable?"`
+	Warning    string `json:"warning"`
+	LanWarning string `json:"lan_warning"`
 }
 
 type clusterNodesResult struct {
@@ -204,6 +209,9 @@ func healthHandlerOpts(cs *council.Server, phoenixURL string, httpClient *http.C
 			if result.Advertised != nil && result.Advertised.Warning != "" {
 				body["advertised"] = result.Advertised
 				body["advertised_warning"] = result.Advertised.Warning
+			}
+			if result.Advertised != nil && result.Advertised.LanWarning != "" {
+				body["advertised_lan_warning"] = result.Advertised.LanWarning
 			}
 			// A cluster that is down while its seed hosts are up is the failure
 			// that otherwise looks identical to a healthy single node: status ok,

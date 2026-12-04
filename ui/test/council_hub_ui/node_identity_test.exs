@@ -165,4 +165,61 @@ defmodule CouncilHubUi.NodeIdentityTest do
       end
     end
   end
+
+  describe "advertised_status/3 — private LAN addresses" do
+    test "warns for each RFC1918 range, recommending a stable address" do
+      probe = fn _, _ -> :ok end
+
+      for host <- ["10.0.0.5", "172.16.0.5", "172.31.255.1", "192.168.1.5"] do
+        status = NodeIdentity.advertised_status(host, 4369, probe)
+        assert status.lan_warning =~ host
+        assert status.lan_warning =~ "Tailscale"
+        assert status.lan_warning =~ "hostname"
+        assert status.warning == nil
+      end
+    end
+
+    test "stays quiet for loopback, Tailscale, public addresses and hostnames" do
+      probe = fn _, _ -> :ok end
+
+      for host <- [
+            "127.0.0.1",
+            "localhost",
+            "#{100}.64.0.5",
+            "#{100}.127.255.1",
+            "172.15.0.1",
+            "172.32.0.1",
+            "203.0.113.7",
+            "council.example.net"
+          ] do
+        assert NodeIdentity.advertised_status(host, 4369, probe).lan_warning == nil
+      end
+    end
+
+    test "is quiet when this node is not distributed" do
+      assert NodeIdentity.advertised_status(nil, 4369, fn _, _ -> :ok end).lan_warning == nil
+    end
+
+    test "still warns when the private address is also unreachable" do
+      status =
+        NodeIdentity.advertised_status("10.0.0.5", 4369, fn _, _ -> {:error, :econnrefused} end)
+
+      assert status.warning =~ "10.0.0.5"
+      assert status.lan_warning =~ "10.0.0.5"
+    end
+  end
+
+  describe "bridged_container?/2 — a drift comparison that can never match" do
+    test "is true in a container whose measured address is in Docker's bridge range" do
+      assert NodeIdentity.bridged_container?("172.17.0.2", true)
+      assert NodeIdentity.bridged_container?("172.31.0.9", true)
+    end
+
+    test "is false outside a container, or for an address outside the bridge range" do
+      refute NodeIdentity.bridged_container?("172.17.0.2", false)
+      refute NodeIdentity.bridged_container?("192.168.0.10", true)
+      refute NodeIdentity.bridged_container?("10.0.0.5", true)
+      refute NodeIdentity.bridged_container?(nil, true)
+    end
+  end
 end

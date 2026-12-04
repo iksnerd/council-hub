@@ -143,3 +143,55 @@ func TestStaleLeaseRendering(t *testing.T) {
 		t.Errorf("owner filter lost the stale task:\n%s", ow)
 	}
 }
+
+func TestBatchCheckReportsPerID(t *testing.T) {
+	reg, a, _ := leaseHandlerFixture(t, "")
+	b := mustAddEntry(t, reg, EditNotebookInput{NotebookID: "rel-notes", Kind: "task", Prose: "second"})
+	c := mustAddEntry(t, reg, EditNotebookInput{NotebookID: "rel-notes", Kind: "task", Prose: "third"})
+
+	out := editNotebook(t, reg, EditNotebookInput{Action: "check", EntryIDs: a + "," + b + ",no-such-entry," + c})
+	for _, id := range []string{a, b, c} {
+		if !strings.Contains(out, "- "+id+": ok") {
+			t.Errorf("%s not reported ok: %s", id, out)
+		}
+	}
+	if !strings.Contains(out, "- no-such-entry: Error") {
+		t.Errorf("unknown id not reported: %s", out)
+	}
+	if !strings.Contains(out, "3 of 4 tasks marked done") {
+		t.Errorf("missing count line: %s", out)
+	}
+}
+
+func TestBatchStartReportsLeaseConflictPerID(t *testing.T) {
+	reg, leased, _ := leaseHandlerFixture(t, "")
+	free := mustAddEntry(t, reg, EditNotebookInput{NotebookID: "rel-notes", Kind: "task", Prose: "free"})
+	editNotebook(t, reg, EditNotebookInput{Action: "claim", EntryID: leased, Owner: sp("alice")})
+
+	out := editNotebook(t, reg, EditNotebookInput{Action: "start", EntryIDs: leased + "," + free, Owner: sp("bob")})
+	if !strings.Contains(out, "- "+leased+": Error") || !strings.Contains(out, "alice") {
+		t.Errorf("lease conflict not reported for the leased task: %s", out)
+	}
+	if !strings.Contains(out, "- "+free+": ok") || !strings.Contains(out, "1 of 2 tasks marked in progress") {
+		t.Errorf("the free task must still start: %s", out)
+	}
+}
+
+func TestSingleCheckReplyUnchanged(t *testing.T) {
+	reg, id, _ := leaseHandlerFixture(t, "")
+	want := "Task " + id + " marked done ☑. Entries: 1 → 1."
+	if out := editNotebook(t, reg, EditNotebookInput{Action: "check", EntryID: id}); out != want {
+		t.Errorf("single-id reply changed:\n got: %q\nwant: %q", out, want)
+	}
+}
+
+func TestEntryIDWithEntryIDsRejected(t *testing.T) {
+	reg, id, _ := leaseHandlerFixture(t, "")
+	out := editNotebook(t, reg, EditNotebookInput{Action: "check", EntryID: id, EntryIDs: id})
+	if !strings.Contains(out, "not both") {
+		t.Errorf("entry_id with entry_ids must be rejected: %s", out)
+	}
+	if out := editNotebook(t, reg, EditNotebookInput{Action: "remove", EntryIDs: id}); !strings.Contains(out, "entry_ids applies to") {
+		t.Errorf("entry_ids on another action must be rejected: %s", out)
+	}
+}

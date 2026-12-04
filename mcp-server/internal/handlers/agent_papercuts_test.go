@@ -8,14 +8,14 @@ import (
 )
 
 // Every array-typed property must say it takes a JSON array or ONE
-// comma-separated string, so no agent has to guess the spelling.
+// comma-separated string, and that either is quoted, so no agent has to guess the spelling.
 func TestEveryArrayPropertyStatesAcceptedForms(t *testing.T) {
 	cs, _ := setupIntegrationTest(t)
 	list, err := cs.ListTools(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = "JSON array of strings or ONE comma-separated string"
+	const want = "JSON array of strings or ONE comma-separated string; quote either"
 	seen := 0
 	for _, tool := range list.Tools {
 		raw, _ := json.Marshal(tool.InputSchema)

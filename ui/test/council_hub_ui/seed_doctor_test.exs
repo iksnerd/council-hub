@@ -111,4 +111,48 @@ defmodule CouncilHubUi.SeedDoctorTest do
       assert String.starts_with?(warning, "no cluster peers connected")
     end
   end
+
+  describe "check/5 — port mapper and distribution port answer but no link forms" do
+    test "reports handshake_refused when the distribution port accepts a connection" do
+      probe = fn "10.0.0.4" -> {:ok, "bob@10.0.0.4"} end
+      dist_open? = fn "bob@10.0.0.4" -> true end
+
+      assert [finding] = SeedDoctor.check("10.0.0.4", [], probe, [], dist_open?)
+      assert finding.status == :handshake_refused
+      assert finding.message =~ "handshake"
+      assert finding.message =~ "cookie mismatch?"
+      assert finding.message =~ "RELEASE_COOKIE"
+    end
+
+    test "stays undialable when the distribution port does not answer" do
+      probe = fn "10.0.0.4" -> {:ok, "bob@10.0.0.4"} end
+
+      assert [%{status: :undialable}] =
+               SeedDoctor.check("10.0.0.4", [], probe, [], fn _ -> false end)
+    end
+
+    test "a logged cookie rejection still wins over the handshake signal" do
+      probe = fn "10.0.0.4" -> {:ok, "bob@10.0.0.4"} end
+
+      assert [%{status: :cookie_mismatch}] =
+               SeedDoctor.check("10.0.0.4", [], probe, ["10.0.0.4"], fn _ -> true end)
+    end
+
+    test "does not probe the distribution port for a stale name" do
+      probe = fn "10.0.0.4" -> {:ok, "bob@10.0.0.5"} end
+      dist_open? = fn _ -> flunk("must not probe a stale name") end
+
+      assert [%{status: :stale_name}] = SeedDoctor.check("10.0.0.4", [], probe, [], dist_open?)
+    end
+
+    test "warning/1 lists handshake_refused right after cookie_mismatch" do
+      findings = [
+        %{status: :stale_name, message: "stale one"},
+        %{status: :handshake_refused, message: "handshake one"},
+        %{status: :cookie_mismatch, message: "cookie one"}
+      ]
+
+      assert SeedDoctor.warning(findings) =~ ~r/cookie one.*handshake one.*stale one/
+    end
+  end
 end

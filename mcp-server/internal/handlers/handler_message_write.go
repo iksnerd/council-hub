@@ -160,6 +160,9 @@ func (r *Registry) handlePostToRoom(ctx context.Context, req *mcp.CallToolReques
 	// than silently creating a local shadow. The owner runs the same applyPost.
 	if _, err := r.Server.GetRoom(args.RoomID); err != nil {
 		if owner, lerr := r.locateRoomOwner(args.RoomID); lerr == nil && owner != "" {
+			if offline := r.ownerOfflineError(args.RoomID, owner); offline != "" {
+				return msg(offline)
+			}
 			out, perr := r.proxyPostToRoom(owner, in)
 			if perr != nil {
 				return msg(fmt.Sprintf("Error: room '%s' is owned by cluster node '%s' but the write could not be forwarded: %s", args.RoomID, owner, perr.Error()))
