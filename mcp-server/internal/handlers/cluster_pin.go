@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"bytes"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -91,8 +90,7 @@ func (r *Registry) InternalPinHandler() http.HandlerFunc {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		got := req.Header.Get(clusterSecretHeader)
-		if r.ClusterSecret == "" || subtle.ConstantTimeCompare([]byte(got), []byte(r.ClusterSecret)) != 1 {
+		if !r.clusterSecretOK(req) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}

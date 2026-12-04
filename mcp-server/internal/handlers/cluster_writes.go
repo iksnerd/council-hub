@@ -213,6 +213,14 @@ func (r *Registry) disconnectedPeersNote() string {
 	return fmt.Sprintf(" %d known cluster peer(s) are not connected (%s); the room may live there. Do not create it until they are back.", len(missing), strings.Join(missing, ", "))
 }
 
+// clusterSecretOK reports whether an internal request carries the cluster
+// secret. Cross-node writes require it: an unset secret rejects everything, and
+// the constant-time compare avoids leaking the secret through response timing.
+func (r *Registry) clusterSecretOK(req *http.Request) bool {
+	got := req.Header.Get(clusterSecretHeader)
+	return r.ClusterSecret != "" && subtle.ConstantTimeCompare([]byte(got), []byte(r.ClusterSecret)) == 1
+}
+
 // Remedies for remoteRoomNote, matching what the calling tool can actually offer.
 const (
 	remedyClusterRead = "retry with cluster_wide=true"
@@ -296,8 +304,7 @@ func (r *Registry) InternalStatusHandler() http.HandlerFunc {
 			return
 		}
 
-		got := req.Header.Get(clusterSecretHeader)
-		if r.ClusterSecret == "" || subtle.ConstantTimeCompare([]byte(got), []byte(r.ClusterSecret)) != 1 {
+		if !r.clusterSecretOK(req) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
@@ -348,8 +355,7 @@ func (r *Registry) InternalPostHandler() http.HandlerFunc {
 
 		// Cross-node writes require a shared secret. Reject if unset or mismatched.
 		// Constant-time compare avoids leaking the secret via response timing.
-		got := req.Header.Get(clusterSecretHeader)
-		if r.ClusterSecret == "" || subtle.ConstantTimeCompare([]byte(got), []byte(r.ClusterSecret)) != 1 {
+		if !r.clusterSecretOK(req) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
