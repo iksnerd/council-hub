@@ -406,6 +406,16 @@ func (s *Server) GetMessagesAfterID(roomID string, afterID string) ([]Message, e
 	return msgs, rows.Err()
 }
 
+// RoomHasLiveSynthesis reports whether the room has a synthesis that is a head
+// revision and not retracted, the same notion of live that reads use.
+func (s *Server) RoomHasLiveSynthesis(roomID string) (bool, error) {
+	var found bool
+	err := s.DB.QueryRow(`SELECT EXISTS (
+		SELECT 1 FROM messages
+		WHERE room_id = ? AND message_type = 'synthesis' AND `+liveClause("")+`)`, roomID).Scan(&found)
+	return found, err
+}
+
 // GetLatestPerType returns the most recent message for each message_type in a room.
 func (s *Server) GetLatestPerType(roomID string) ([]Message, error) {
 	// Return up to 2 most recent messages per type so agents see both the latest

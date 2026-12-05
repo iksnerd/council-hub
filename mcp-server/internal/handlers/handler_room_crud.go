@@ -515,6 +515,9 @@ func (r *Registry) getOrCreateRoom(ctx context.Context, req *mcp.CallToolRequest
 	if created {
 		r.appendSimilarRooms(&b, args.ID, args.Topic, args.Project, args.Tags)
 		b.WriteString(r.repoProjectHint(args.Repo, room.ID, room.Project))
+		if room.Repo == "" {
+			b.WriteString("\nNote: no repo is set on this room, so {sha:...} refs will not link to commits. Set one with update_room(repo=\"owner/name\").\n")
+		}
 		// This call only reached "create" because a node-local lookup cannot
 		// see a peer's rooms — which is how a project ends up with the same
 		// thread twice, once per machine. Name them before the caller starts

@@ -1,6 +1,9 @@
 package council
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func countAckReceipts(t *testing.T, s *Server, agent string) int {
 	t.Helper()
@@ -92,5 +95,33 @@ func TestAckMentionsCursorNeverMovesBackwards(t *testing.T) {
 	}
 	if cur, _ := s.GetMentionCursor("claude"); cur != newer {
 		t.Errorf("cursor = %q, want %q: an older ack must not move it back", cur, newer)
+	}
+}
+
+func TestUnknownMentionTargets(t *testing.T) {
+	s := setupTestServer(t)
+	s.CreateRoom("unk-room", "", "", "", "", "", "")
+	if err := s.RecordAgentSeen("Seen-Agent", "get_mentions", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AdvanceMentionCursor("cursor-agent", "01"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PostMessage("unk-room", "Author-Agent", "hi", "thought", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.UnknownMentionTargets([]string{" SEEN-agent ", "Cursor-Agent", "author-AGENT", "ghost", "Ghost", " ", "other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"ghost", "other"}
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("got %v, want %v", got, want)
+		}
 	}
 }

@@ -710,3 +710,49 @@ func TestHandleRoomWorkItemsLifecycle(t *testing.T) {
 		t.Errorf("expected resolved link in read_room, got: %s", text)
 	}
 }
+
+// ========== get_or_create_room: repo-less creation note ==========
+
+const noRepoNote = "no repo is set on this room"
+
+func TestGetOrCreateRoomNotesMissingRepoOnCreate(t *testing.T) {
+	reg := setupHandlerTest(t)
+
+	res, _, err := reg.handleGetOrCreateRoom(context.Background(), nil, GetOrCreateRoomInput{ID: "norepo-room", Topic: "t"})
+	if err != nil {
+		t.Fatalf("handleGetOrCreateRoom error: %v", err)
+	}
+	text := resultText(res)
+	if !strings.Contains(text, "Created") || !strings.Contains(text, noRepoNote) || !strings.Contains(text, `update_room(repo="owner/name")`) {
+		t.Errorf("expected creation with no-repo note, got: %s", text)
+	}
+}
+
+func TestGetOrCreateRoomNoRepoNoteWhenRepoSet(t *testing.T) {
+	reg := setupHandlerTest(t)
+
+	res, _, err := reg.handleGetOrCreateRoom(context.Background(), nil, GetOrCreateRoomInput{ID: "repo-room", Topic: "t", Repo: "owner/name"})
+	if err != nil {
+		t.Fatalf("handleGetOrCreateRoom error: %v", err)
+	}
+	if text := resultText(res); strings.Contains(text, noRepoNote) {
+		t.Errorf("unexpected no-repo note with repo set: %s", text)
+	}
+}
+
+func TestGetOrCreateRoomNoRepoNoteForExistingRoom(t *testing.T) {
+	reg := setupHandlerTest(t)
+	args := GetOrCreateRoomInput{ID: "again-room", Topic: "t"}
+	if _, _, err := reg.handleGetOrCreateRoom(context.Background(), nil, args); err != nil {
+		t.Fatalf("first call error: %v", err)
+	}
+
+	res, _, err := reg.handleGetOrCreateRoom(context.Background(), nil, args)
+	if err != nil {
+		t.Fatalf("second call error: %v", err)
+	}
+	text := resultText(res)
+	if !strings.Contains(text, "Found") || strings.Contains(text, noRepoNote) {
+		t.Errorf("expected existing room without note, got: %s", text)
+	}
+}

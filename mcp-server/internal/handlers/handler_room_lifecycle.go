@@ -120,6 +120,12 @@ func (r *Registry) handleSignalStatus(ctx context.Context, req *mcp.CallToolRequ
 	}
 	if args.Status == "resolved" {
 		b.WriteString(r.openTasksNote(args.RoomID))
+		hasSynthesis, err := r.Server.RoomHasLiveSynthesis(args.RoomID)
+		if err != nil {
+			r.Server.Logger.Warn("Synthesis check failed", "room_id", args.RoomID, "error", err)
+		} else if !hasSynthesis {
+			b.WriteString("\n\nNote: this room is resolved without a synthesis. Post one (and pin it) so the next session can pick up the thread.")
+		}
 	}
 	return msg(b.String())
 }

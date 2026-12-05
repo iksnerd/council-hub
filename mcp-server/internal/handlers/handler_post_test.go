@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 )
 
 // ========== post_to_room ==========
@@ -471,5 +472,31 @@ func TestPostToRoomRejectsConflictingBodySpellings(t *testing.T) {
 	})
 	if text := resultText(res); !strings.Contains(text, "message") || !strings.Contains(text, "content") {
 		t.Errorf("expected an error naming both spellings, got: %s", text)
+	}
+}
+
+func TestHandlePostToRoomNotesUnknownMentionTarget(t *testing.T) {
+	reg := setupHandlerTest(t)
+	mustCreateRoom(t, reg.Server, "h-post-mention")
+	if err := reg.Server.RecordAgentSeen("known-agent", "get_mentions", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	res, _, err := reg.handlePostToRoom(context.Background(), nil, PostToRoomInput{
+		RoomID: "h-post-mention", Author: "Claude", Message: "ping", MessageType: "thought",
+		Mentions: "known-agent,ghost-agent",
+	})
+	if err != nil {
+		t.Fatalf("handlePostToRoom error: %v", err)
+	}
+	text := resultText(res)
+	if !strings.Contains(text, "posted") {
+		t.Errorf("post did not succeed: %s", text)
+	}
+	if !strings.Contains(text, `Note: "ghost-agent" has never called get_mentions or posted on this node`) {
+		t.Errorf("missing note for unknown name: %s", text)
+	}
+	if strings.Contains(text, `"known-agent" has never`) {
+		t.Errorf("unexpected note for known name: %s", text)
 	}
 }

@@ -199,8 +199,20 @@ func (r *Registry) handlePostToRoom(ctx context.Context, req *mcp.CallToolReques
 		healthHint = healthTagHint(room.Tags)
 	}
 
+	// A mention to a name this node has never seen is likely a dead letter.
+	mentionNote := ""
+	if args.Mentions != "" {
+		unknown, merr := r.Server.UnknownMentionTargets(strings.Split(args.Mentions, ","))
+		if merr != nil {
+			r.Server.Logger.Warn("mention target lookup failed", "room_id", args.RoomID, "error", merr)
+		}
+		for _, name := range unknown {
+			mentionNote += fmt.Sprintf("\n\nNote: %q has never called get_mentions or posted on this node, so this mention may go unread.", name)
+		}
+	}
+
 	r.Server.Logger.Info("Message posted", "room_id", args.RoomID, "author", args.Author, "type", args.MessageType, "msg_id", out.MessageID, "pinned", out.Pinned)
-	return msg(formatPostResult(args, out, "") + healthHint + workspaceNote)
+	return msg(formatPostResult(args, out, "") + healthHint + workspaceNote + mentionNote)
 }
 
 // PinFreshWindow is how recent another author's pin must be for post_to_room

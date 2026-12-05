@@ -6,6 +6,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+## [0.71.0] - 2026-12-05
+
+### Added
+- `post_to_room` notes each mentioned name that this node has never seen (no `get_mentions` call, no cursor, no post under that name, compared without case). Mentions to names that never poll are dead letters; in the live ledger only 2 agents ever acked one. The post itself is unchanged.
+- `signal_status(resolved)` notes when the room has no live synthesis (a head, not retracted). The status change still goes through. 26 of 335 resolved rooms in the live ledger had none.
+- `get_or_create_room` notes, when it creates a room with no `repo`, that `{sha:...}` refs will not link to commits and how to set one. 32% of rooms had no repo.
+
 ## [0.70.2] - 2026-12-05
 
 ### Fixed

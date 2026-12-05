@@ -132,6 +132,34 @@ func (s *Server) RecordAgentSeen(agent, tool string, at time.Time) error {
 	return err
 }
 
+// UnknownMentionTargets returns the distinct names (trimmed, first spelling kept)
+// this node has no sign of: no agent_seen row, no mention cursor and no message
+// authored by them, compared case-insensitively. A mention to such a name is
+// likely a dead letter, because nothing on this node ever reads it.
+func (s *Server) UnknownMentionTargets(names []string) ([]string, error) {
+	var unknown []string
+	checked := map[string]bool{}
+	for _, name := range names {
+		key := mentionAgentKey(name)
+		if key == "" || checked[key] {
+			continue
+		}
+		checked[key] = true
+		var known bool
+		err := s.DB.QueryRow(`SELECT
+			EXISTS(SELECT 1 FROM agent_seen WHERE agent = ?)
+			OR EXISTS(SELECT 1 FROM mention_cursors WHERE agent = ?)
+			OR EXISTS(SELECT 1 FROM messages WHERE LOWER(author) = ?)`, key, key, key).Scan(&known)
+		if err != nil {
+			return nil, err
+		}
+		if !known {
+			unknown = append(unknown, strings.TrimSpace(name))
+		}
+	}
+	return unknown, nil
+}
+
 // GetMentionsAfter returns the OLDEST limit mentions with id > afterID, oldest
 // first, and how many further newer mentions remain beyond them. Taking the
 // oldest (not the newest) lets a caller advance the cursor to the last id
