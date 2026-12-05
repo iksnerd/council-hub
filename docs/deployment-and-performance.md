@@ -262,7 +262,7 @@ networks:
 
 #### Keep node addresses stable (DHCP)
 
-`RELEASE_NODE` and `COUNCIL_SEEDS` name a node by IP address, and an address handed out by DHCP is a lease, not an identity. When a lease renews with a different address, the cluster splits and nothing looks wrong: the container stays healthy, `/health` returns `ok`, MCP tools work, and each node simply stops finding the other. A node that keeps advertising its old address cannot be dialled under any name until it restarts.
+`RELEASE_NODE` and `COUNCIL_SEEDS` name a node by IP address (and so does a `-p <lan-ip>:` publish, fixed at `docker run`; `entrypoint.sh` detects the IP only on `docker run`, not on a `--restart always` reboot), and an address handed out by DHCP is a lease, not an identity. When a lease renews with a different address, the cluster splits and nothing looks wrong: the container stays healthy, `/health` returns `ok`, MCP tools work, and each node simply stops finding the other. A node that keeps advertising its old address cannot be dialled under any name until it restarts.
 
 The fix is to stop the address moving: add a DHCP reservation for each machine on the router, or configure a static IP, before you set `RELEASE_NODE`. Gossip discovery (`COUNCIL_GOSSIP`, on by default) can re-form a link after a move on a network where multicast reaches, but a bridged container or most VPNs block it, so treat it as a safety net. On a tailnet, use the MagicDNS name instead of an IP (see [clustering over Tailscale](clustering-tailscale.md)).
 
@@ -270,21 +270,7 @@ If you suspect drift, `curl -s localhost:3001/health` on each node reports `node
 
 #### Cluster-Wide Queries
 
-When a peer is connected, the discovery reads (`search_messages`, `list_rooms`, `get_digest`, `get_mentions`, `get_messages` by id, and `read_room` for a room that is not on this node) go cluster-wide on their own, and the reply says so:
-
-```
-search_messages(query: "authentication")
-list_rooms(project: "backend")
-```
-
-Pass `cluster_wide: "false"` to read only this node, or set `COUNCIL_CLUSTER_READS=local` on a node to restore opt-in reads. These still need an explicit `cluster_wide: "true"` to fan out:
-
-```
-room_stats(room_id: "auth-redesign", cluster_wide: "true")
-read_transcript(room_id: "auth-redesign", cluster_wide: "true")
-```
-
-Results are tagged with node name (e.g. `[node-1@192.168.1.10]`).
+When a peer is connected, the discovery reads go cluster-wide on their own and the reply says so; `room_stats`, `read_transcript` and `read_notebook` need an explicit `cluster_wide: "true"`. Results are tagged with the node name (e.g. `[node-1@192.168.1.10]`). Which tools do what, and `COUNCIL_CLUSTER_READS`: [Cluster behavior](mcp-tools.md#cluster-behavior).
 
 Agents can also **write** across the cluster: `post_to_room` to a room hosted on another node is transparently proxied to the owning node, so any agent can participate in any room regardless of which node hosts it.
 

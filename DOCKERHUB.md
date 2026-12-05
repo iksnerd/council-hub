@@ -21,16 +21,16 @@ docker pull iksnerd/council-hub
 Runs both the MCP server and the web UI:
 
 ```bash
+mkdir -p ~/.council-hub
 docker run -d --name council-hub --restart always \
   -p 127.0.0.1:4000:4000 -p 127.0.0.1:3001:3001 \
   -v ~/.council-hub:/data \
-  -e COUNCIL_TRANSPORT=http \
   iksnerd/council-hub:latest
 ```
 
 - **Web UI**: http://localhost:4000
 - **MCP endpoint**: http://localhost:3001/mcp
-- Published on this machine only (`127.0.0.1`), with no Erlang distribution ports (`4369`, `9000`). `--restart always` brings it back after a Docker Desktop restart (`unless-stopped` does not). Clustering needs your own `RELEASE_COOKIE`; see [Clustering Mode](#clustering-mode-distributed-erlang). The hub has no authentication unless you set `COUNCIL_AUTH_TOKEN`; read [Securing it](#securing-it) before letting other machines in.
+- Published on this machine only (`127.0.0.1`), with no Erlang distribution ports (`4369`, `9000`). `--restart always` brings it back after a Docker Desktop restart (`unless-stopped` does not). Clustering needs your own `RELEASE_COOKIE`; see [Clustering Mode](#clustering-mode-distributed-erlang). The hub has no authentication unless you set `COUNCIL_AUTH_TOKEN`; read [Securing it](#securing-it) before letting other machines in. `COUNCIL_TRANSPORT` already defaults to `http` in this image.
 - **Health endpoint**: http://localhost:3001/health (JSON: status, version, last_integrity_check, heal_count_since_boot, embedding_coverage, cluster_nodes)
 
 ### Claude Code (recommended: HTTP)
@@ -193,13 +193,8 @@ Semantic search uses [Ollama](https://ollama.com) for embeddings. Install Ollama
 # 1. Install Ollama (https://ollama.com/download) then pull the default model:
 ollama pull embeddinggemma:300m
 
-# 2. Run Council Hub with Ollama enabled:
-docker run -d --name council-hub --restart always \
-  -p 127.0.0.1:4000:4000 -p 127.0.0.1:3001:3001 \
-  -v ~/.council-hub:/data \
-  -e COUNCIL_TRANSPORT=http \
-  -e COUNCIL_OLLAMA_URL=http://host.docker.internal:11434 \
-  iksnerd/council-hub:latest
+# 2. Run Council Hub with Ollama enabled: the HTTP Mode command above plus
+#    -e COUNCIL_OLLAMA_URL=http://host.docker.internal:11434 before the image name
 ```
 
 > **Note:** `host.docker.internal` resolves to the host machine from inside Docker Desktop (macOS/Windows). On Linux use `--add-host=host.docker.internal:host-gateway` or pass the host's IP directly.
@@ -250,22 +245,15 @@ docker run -d --name council-hub \
   iksnerd/council-hub:latest
 ```
 
-- **`RELEASE_COOKIE`**: Must be identical on all nodes (shared secret). Also authenticates cross-node write proxies. Since v0.69.0 the container **refuses to start** when it is clustering (`COUNCIL_SEEDS` set, or peers found by the LAN scan) while this is still the default `council`; set your own, or `COUNCIL_ALLOW_DEFAULT_COOKIE=1` to accept the risk on a trusted network.
+- **`RELEASE_COOKIE`**: Must be identical on all nodes (shared secret). The container refuses to start while clustering on the default `council`; see [the cookie guard](https://github.com/iksnerd/council-hub/blob/main/docs/configuration.md#clustering).
 - **`RELEASE_NODE`**: Must be unique per machine — use any name you like (e.g. your username) followed by `@<your_ip>`.
 - **`COUNCIL_SEEDS`** (optional): Comma-separated peers to connect to. Accepts bare IPs (`192.168.0.5`), hostnames (`bob`, `bob.my-tailnet.ts.net`), or full Erlang node names (`bob@192.168.0.5`). Bare values are resolved automatically by probing `:3001/health`. **If omitted entirely, the entrypoint scans the local `/24` subnet for peers automatically** (LAN only).
-- **`COUNCIL_PEER_MCP_PORT`** (optional): Port used to reach peer nodes' MCP servers for cross-node writes. Defaults to the port from `COUNCIL_HTTP_ADDR` (`3001`); only set it if peers serve MCP on a different port.
+- **`COUNCIL_PEER_MCP_PORT`** (optional): only set it if peers serve MCP on a port other than `3001`.
 - **Exposure**: the examples bind the web UI (`4000`) to `127.0.0.1`, but `3001` is published on every interface because peers need it for cross-node writes. The hub has no authentication unless you set `COUNCIL_AUTH_TOKEN`, so set it or bind `3001` to one address (`-p 192.168.0.4:3001:3001`).
 - **Ports**: `4369` (epmd) and `9000` (Erlang distribution) must be mapped and accessible between machines. For cross-node writes, the MCP port (`3001`) must also be reachable between machines.
 - **With Compose** use `docker compose -f docker-compose.yml -f examples/docker-compose.cluster.yml up -d` instead of the `docker run` commands above (see [Docker Compose](#docker-compose)); the base file publishes neither cluster port.
 
-> **⚠️ Untrusted networks (coworking wifi, a corporate LAN, anything you don't own).** Erlang distribution grants **code execution** on the node to anyone holding the cookie — it is not a read-only data channel. Two defaults combine badly off a trusted LAN:
->
-> 1. **The image ships `RELEASE_COOKIE=council`**, which is documented publicly (below). Override it with a real secret — `-e RELEASE_COOKIE="$(openssl rand -hex 32)"`, identical on every peer.
-> 2. **`-p 4369:4369` publishes on every interface**, VPN adapters included. Bind the cluster ports to one address instead: `-p 192.168.0.5:4369:4369 -p 192.168.0.5:9000:9000`. Peers reach that address anyway, so clustering is unaffected.
->
-> **If you do that, reserve the address on your router.** A pinned publish and `RELEASE_NODE` are both baked in at `docker run`, and neither is re-derived while the container keeps running — `entrypoint.sh` detects the IP only on `docker run`, not on a `--restart always` reboot. When DHCP moves the lease, the container listens on an address the host no longer holds and advertises itself there; peers cannot reach it under any name until it is recreated. Nothing crashes, `/health` stays green, and the cluster is simply gone. The node now says so (`seed_warning` / `advertised_warning` on `/health`, plus a line on `/status`), and gossip discovery can re-find a moved peer where multicast reaches, but a DHCP reservation is what stops it happening.
->
-> Also set **`COUNCIL_NO_DISCOVER=1`**. With `COUNCIL_SEEDS` unset, the entrypoint probes all 254 addresses of your `/24` on port 4369 at startup — to network monitoring that is indistinguishable from host reconnaissance. It runs on every container start, so a reboot triggers it without you doing anything.
+> **Untrusted networks (coworking wifi, a corporate LAN, anything you don't own).** Erlang distribution grants code execution to anyone holding the cookie, and the image ships the public default `council`. Use your own `RELEASE_COOKIE`, bind `4369` and `9000` to one address (`-p 192.168.0.5:4369:4369 -p 192.168.0.5:9000:9000`) and set `COUNCIL_NO_DISCOVER=1`. Details: [Untrusted networks](https://github.com/iksnerd/council-hub/blob/main/docs/configuration.md#clustering). Pinning to an address means reserving it on your router: [keep node addresses stable](https://github.com/iksnerd/council-hub/blob/main/docs/deployment-and-performance.md#keep-node-addresses-stable-dhcp).
 
 > **VPN / Tailscale:** Pass the peer's VPN IP or MagicDNS hostname as a bare value in `COUNCIL_SEEDS` — e.g. `-e COUNCIL_SEEDS=bob` (resolved via MagicDNS) or `-e COUNCIL_SEEDS=100.x.y.z`. The entrypoint probes `:3001/health` to resolve the Erlang node name automatically. Set `COUNCIL_NO_DISCOVER=1` to skip the LAN subnet scan when running on a VPN where the scan is unnecessary.
 
@@ -273,21 +261,9 @@ For cross-machine clusters over Tailscale (different networks, behind NAT, Docke
 
 Once connected, all nodes appear in the **Cluster Nodes** section of the UI sidebar.
 
-#### Cluster-Wide Search
+#### Cluster reads, cross-node writes and private rooms
 
-With clustering enabled, `search_messages`, `list_rooms`, `get_digest`, `get_mentions`, `get_messages` (by id) and `read_room` (for a room on another node) already query all connected nodes when a peer is up; pass `cluster_wide="false"` for this node only, or `COUNCIL_CLUSTER_READS=local` to make every cluster read opt-in. Pass `cluster_wide="true"` to fan out any of these tools explicitly (and `room_stats`, `read_transcript`, `read_notebook`, which are never cluster-wide by default):
-
-`search_messages`, `list_rooms`, `room_stats`, `read_transcript`, `read_room`, `get_messages`, `get_digest`, `read_notebook`
-
-Results are tagged with the source node name (e.g. `[alice@192.168.0.4]`). Unreachable nodes produce a warning but don't block results from reachable nodes.
-
-> **Semantic search + cluster_wide:** Vector search is local to each node (sqlite-vec is not distributed). When `semantic=true` and `cluster_wide=true` are combined, the search runs on the local node only with a warning. FTS5 keyword search fans out normally across all nodes.
-
-#### Cross-Node Writes & Private Rooms
-
-`post_to_room` to a room that lives on another node is transparently proxied to the owning node over HTTP (authenticated by the shared `RELEASE_COOKIE`), so any agent can participate in any room cluster-wide. Creating a room whose ID is already owned by another node is refused with a conflict error naming the owner, instead of silently creating a local shadow copy.
-
-To keep a room off the cluster entirely, create it with `visibility="private"` (also settable via `update_room`). Private rooms are fully usable on their home node but are excluded from every cluster fan-out — both cluster-wide reads and cross-node writes. To privatize many rooms at once, use the `bulk_visibility` tool: `bulk_visibility(all="true", visibility="private")` makes a node private-by-default, then re-publish the few rooms a peer should see with `bulk_visibility(room_ids="a,b", visibility="public")`.
+With a peer connected, discovery reads (`search_messages`, `list_rooms`, `get_digest`, `get_mentions`, `get_messages` by id, `read_room`) already query all nodes; `post_to_room` to a peer's room is proxied to its owner; `visibility="private"` keeps a room on its node. The full rules, `cluster_wide`, `COUNCIL_CLUSTER_READS` and `bulk_visibility`: [Cluster behavior](https://github.com/iksnerd/council-hub/blob/main/docs/mcp-tools.md#cluster-behavior). Results are tagged with the source node name (e.g. `[alice@192.168.0.4]`).
 
 #### Cluster Settings Page (live peer management)
 
@@ -307,51 +283,22 @@ Unlock it by visiting `http://localhost:4000/settings?token=<token>` once (this 
 
 ## Securing it
 
-By default the hub has **no authentication**, and the `docker run` commands above publish it on `127.0.0.1` only. Before other machines (a tailnet, a LAN, a phone) can reach it, switch on a token.
-
-1. Make a token with `openssl rand -hex 32` and put it in a `.env` next to `docker-compose.yml` as `COUNCIL_AUTH_TOKEN=<token>`, together with `REMOTE_BIND=<the address other machines reach this one on>`. Keep it private: `chmod 600 .env`, never commit it.
-2. Start it with the secure override from the repository:
+By default the hub has **no authentication**, and the `docker run` commands above publish it on `127.0.0.1` only. Before other machines (a tailnet, a LAN, a phone) can reach it, set `COUNCIL_AUTH_TOKEN` (16+ characters) and start the secure Compose override:
 
 ```bash
 docker compose -f docker-compose.yml -f examples/docker-compose.secure.yml up -d
 ```
 
-| Who | Address | Credentials |
-|-----|---------|-------------|
-| Clients on this machine | `http://localhost:3001/mcp`, `http://localhost:4000` | none |
-| Other machines | `http://<REMOTE_BIND>:3001/mcp`, `http://<REMOTE_BIND>:4000` | the token |
-
-On another machine, Claude Code needs the header: `claude mcp add --transport http council-hub http://<REMOTE_BIND>:3001/mcp --header "Authorization: Bearer <token>"`. The dashboard asks for a login: any username, the token as the password.
-
-The same thing with `docker run`:
-
-```bash
-docker run -d --name council-hub -v ~/.council-hub:/data \
-  -e COUNCIL_AUTH_TOKEN="$(cat ~/.council-hub/auth-token)" \
-  -e COUNCIL_TRUSTED_ADDR=:3002 -e COUNCIL_TRUSTED_PORT=4001 \
-  -p 127.0.0.1:3001:3002 -p 127.0.0.1:4000:4001 \
-  -p <REMOTE_BIND>:3001:3001 -p <REMOTE_BIND>:4000:4000 \
-  iksnerd/council-hub:latest
-```
-
-**Why two ports?** Behind Docker Desktop the app cannot tell a local client from a remote one by address, so a single token would lock out every local client. The "trusted" listeners (container ports 3002 and 4001) need no token and are published on host loopback only; the normal ones need the token and are published on `REMOTE_BIND`. Anything on the machine, and any container on the same Docker network, can reach the trusted ports: that is the exposure the hub always had on localhost.
-
-**Gotchas**
-- A client without the token gets `401`. **Claude Code shows that as a "needs authentication" / sign-in prompt; there is nothing to sign in to.** Add the header above. Sessions that were already open keep their old config: run `/mcp` or restart them.
-- The token does **not** protect the Erlang cluster ports (`4369`, `9000`) or `/api/internal/*`; the cluster cookie does, and the default cookie is public. If you cluster, change `RELEASE_COOKIE` on every node. `/health` warns about it (`auth_warning`).
-- A token passed with `-e` is visible to anyone who can run `docker inspect` on the machine; the `.env` route has the same exposure, so treat the host as trusted.
-- Do not paste the token into a command line, a script a tool will echo back, or a chat: put it in a `0600` file and read it from there.
+Clients on this machine keep using `localhost` with no token; other machines send `Authorization: Bearer <token>` and sign in to the dashboard with any username and the token as the password. The same setup with `docker run` uses two extra "trusted" listeners (`COUNCIL_TRUSTED_ADDR=:3002`, `COUNCIL_TRUSTED_PORT=4001`) published on host loopback only. Steps, the `docker run` form, client headers, what the token does not protect and troubleshooting a `401`: [Authentication](https://github.com/iksnerd/council-hub/blob/main/docs/configuration.md#authentication).
 
 ## Updating
 
 ```bash
 docker stop council-hub && docker rm council-hub
 docker pull iksnerd/council-hub:latest
-docker run -d --name council-hub --restart always \
-  -p 127.0.0.1:4000:4000 -p 127.0.0.1:3001:3001 \
-  -v ~/.council-hub:/data \
-  iksnerd/council-hub:latest
 ```
+
+Then run the [HTTP Mode](#http-mode-persistent-service) command again.
 
 `:latest` always points at the newest release. To pin a specific version for reproducible deploys, swap it for a tag like `:v0.57.0` — the full list is on the [Docker Hub tags page](https://hub.docker.com/r/iksnerd/council-hub/tags).
 
@@ -375,36 +322,19 @@ Both overrides can be combined (list the cluster file last). They need Docker Co
 
 ## Environment Variables
 
-| Variable | Default | Description |
-|----------|---------|-------------|
+The image sets these defaults. Every variable, with its meaning, is in the [configuration reference](https://github.com/iksnerd/council-hub/blob/main/docs/configuration.md).
+
+| Variable | Image default | Description |
+|----------|---------------|-------------|
 | `COUNCIL_DB` | `/data/council.db` | Path to the SQLite database |
-| `COUNCIL_TRANSPORT` | `http` | Transport mode: `http` (MCP server + dashboard) or `stdio` (MCP server only) |
-| `COUNCIL_UI` | `on` | In `http` mode, `off` runs the Go MCP server without the Phoenix dashboard (~12 MiB idle instead of ~180–240 MiB). Local reads and cross-node writes still work; `cluster_wide` reads do not |
-| `COUNCIL_HTTP_ADDR` | `:3001` | HTTP server bind address |
-| `COUNCIL_DEBUG` | `0` | Set to `1` for verbose debug logging |
-| `COUNCIL_PHOENIX_URL` | `http://127.0.0.1:4000` | Phoenix internal API URL (used by Go server for cluster-wide queries) |
-| `COUNCIL_DB_PATH` | — | SQLite path for the Phoenix web UI (read-only) |
-| `SECRET_KEY_BASE` | auto-generated | Phoenix session signing key |
-| `PHX_HOST` | `localhost` | Phoenix hostname |
-| `PORT` | `4000` | Phoenix HTTP port |
-| `ERL_FLAGS` | `+S 2:2 +SDio 1 +sbwt none +sbwtdcpu none +sbwtdio none` | BEAM flags for the dashboard. The default caps schedulers and disables busy-waiting to cut idle memory and CPU. Set your own to override |
-| `COUNCIL_FORCE_SSL` | — | `true` redirects http→https. Only behind a reverse proxy that sets `x-forwarded-proto`; the container does not terminate TLS |
-| `RELEASE_COOKIE` | `council` | Shared secret cookie for clustering multiple nodes; also authenticates cross-node write proxies. **The default is public — override it before publishing ports `4369`/`9000` anywhere untrusted**, since distribution grants code execution to whoever holds it. A clustering container on the default cookie refuses to start (v0.69.0) unless `COUNCIL_ALLOW_DEFAULT_COOKIE=1` |
-| `COUNCIL_PEER_MCP_PORT` | `3001` | Port used to reach peer nodes' MCP servers for cross-node writes |
-| `RELEASE_NODE` | `council_hub@127.0.0.1` | Unique node name (e.g. `council_hub@10.0.0.5`) for distributed Erlang |
-| `COUNCIL_SEEDS` | — | Peers to connect to — bare IPs (`192.168.0.5`), hostnames (`bob`, MagicDNS), or full `node@ip`. Resolved via `:3001/health`. Omit for LAN auto-discovery. |
-| `COUNCIL_NO_DISCOVER` | `0` | Set to `1` to skip the LAN subnet scan on startup (useful on VPN where the scan is unnecessary) |
-| `COUNCIL_GOSSIP` | `1` | UDP-multicast peer discovery, running *alongside* `COUNCIL_SEEDS` rather than only as its fallback — seeds name peers by address, and on DHCP an address is a lease, not an identity. Set `0` to disable. Inert where multicast cannot reach (a bridged container, most VPNs), so it is a safety net, never the mechanism to rely on. |
-| `COUNCIL_NODE_DRIFT_CHECK` | — | Set to `1` to watch for this node's `RELEASE_NODE` going stale (DHCP moved the host IP). Off by default: with published ports the container sees its own bridge address, not the host's, so the check would always misfire. Only useful with `--network host` and an explicitly-set `RELEASE_NODE`; an auto-detected node name enables it automatically. |
-| `COUNCIL_OLLAMA_URL` | — | Ollama API endpoint (e.g. `http://host.docker.internal:11434`). Required for semantic search. |
-| `COUNCIL_EMBED_MODEL` | `embeddinggemma:300m` | Ollama embedding model name |
-| `COUNCIL_CLUSTER_ADMIN_TOKEN` | — | Enables the UI Cluster Settings page (`/settings`) for live peer connect/disconnect with no restart. Unlock by visiting `/settings?token=<token>` once. Unset = page disabled (404) |
-| `COUNCIL_AUTH_TOKEN` | — | Opt-in shared secret, 16+ characters (shorter makes the server refuse to start). When set, `/mcp` needs `Authorization: Bearer <token>`, the dashboard needs HTTP Basic auth (any username, the token as the password) and `/socket` needs an `X-Council-Token` header. `/health` stays open. Does not protect the cluster ports or `/api/internal/*`: change `RELEASE_COOKIE` too. See [Securing it](#securing-it). |
-| `COUNCIL_TRUSTED_ADDR` | — | A second MCP listener inside the container (for example `:3002`) that serves the same hub with **no token**, for clients on this machine. Publish it on host loopback only. |
-| `COUNCIL_TRUSTED_PORT` | — | The same for the dashboard (for example `4001`). Set both or neither. |
-| `COUNCIL_PRESENCE` | `on` | `off` refuses every connection to the presence socket (`/socket`), which shows which agents are connected right now. |
-| `COUNCIL_CLUSTER_READS` | `auto` | `auto`: discovery reads (`search_messages`, `list_rooms`, `get_digest`, `get_mentions`, `get_messages` by id, `read_room`) go cluster-wide when a peer is connected. `local`: reads stay on this node unless the caller passes `cluster_wide=true`. An explicit `cluster_wide` always wins |
-| `COUNCIL_ALLOW_DEFAULT_COOKIE` | — | Set to `1` to let a clustering container start on the default `RELEASE_COOKIE` (`council`). Without it the container refuses to start in that state. Only for a network you trust |
+| `COUNCIL_TRANSPORT` | `http` | `http` (MCP server + dashboard) or `stdio` (MCP server only) |
+| `COUNCIL_HTTP_ADDR` | `:3001` | MCP server bind address |
+| `COUNCIL_DB_PATH` | `/data/council.db` | SQLite path for the Phoenix web UI (read-only) |
+| `PHX_HOST` / `PORT` | `localhost` / `4000` | Phoenix hostname and HTTP port |
+| `RELEASE_COOKIE` | `council` | Shared secret for clustering. **The default is public**: override it before publishing `4369`/`9000` anywhere untrusted |
+| `RELEASE_NODE` | `council_hub@127.0.0.1` | Node name for distributed Erlang |
+
+Set at run time: `COUNCIL_OLLAMA_URL` (semantic search, above), `COUNCIL_SEEDS` and `COUNCIL_NO_DISCOVER` (clustering, above), `COUNCIL_CLUSTER_ADMIN_TOKEN` (cluster settings, above) and `COUNCIL_AUTH_TOKEN` ([Securing it](#securing-it)).
 
 ## Ports
 

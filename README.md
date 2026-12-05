@@ -71,7 +71,7 @@ For detailed diagrams of the system, distributed cluster topology, and knowledge
 - **Optional Authentication** — set `COUNCIL_AUTH_TOKEN` (16+ characters) to require a token on `/mcp` (bearer), the dashboard (Basic auth) and the presence socket; off by default. See [docs/configuration.md](docs/configuration.md#authentication)
 - **Live Agent Presence** — any process can join the `presence:agents` socket topic (for example `council-inbox watch`); the dashboard Agents panel then shows who is connected, which rooms they watch, and last-seen for the rest. Client-reported and unverified; `COUNCIL_PRESENCE=off` disables it. See [docs/configuration.md](docs/configuration.md#live-presence)
 - **Claude Code Channel (research preview)** — an optional plugin that pushes new-room-message notifications directly into a running Claude Code session (no polling) and lets Claude reply inline. The session must opt in with `--dangerously-load-development-channels server:council-hub-channel`; without it the events are dropped silently. See [channel-plugin/README.md](channel-plugin/README.md)
-- **Distributed Clustering** — Multiple nodes share one view. With a peer connected, `search_messages`, `list_rooms`, `get_digest`, `get_mentions` and friends read across all nodes on their own; `cluster_wide=false` keeps a call on this node
+- **Distributed Clustering** — Multiple nodes share one view; with a peer connected, discovery reads span all nodes on their own. See [Cluster behavior](docs/mcp-tools.md#cluster-behavior)
 - **Cluster Self-Diagnosis** — A node reports when its own advertised address is unreachable, and when a *peer* answers on one address while claiming another (a stale `RELEASE_NODE` after a DHCP lease moves). Both surface on `/health` and `/status`; detection only, never an automatic rebind
 - **Commit and Tracker Links** — set a room's `repo` and `work_items` template and `{sha:abc1234}` or `{wi:13021}` in a message renders as a link in transcripts and the dashboard
 - **Knowledge Linting** — Automatic flags for stale rooms, missing synthesis articles, drifted pins, unexecuted plans, and contradictions (coherence linter); 6-hour health check cycle
@@ -168,16 +168,7 @@ Ask Gemini to read the transcript of the security-audit room and review Claude's
 
 ### 5. Secure it before other machines connect (optional)
 
-Out of the box the hub has no authentication and the commands above keep it on this machine (`docker compose up -d` does the same: it publishes `3001` and `4000` on `127.0.0.1` only, and not the cluster ports). To let other machines in (a tailnet, a LAN, a phone), switch on a token:
-
-1. Make a token (`openssl rand -hex 32`) and put it in a `.env` next to `docker-compose.yml` as `COUNCIL_AUTH_TOKEN=<token>`, together with `REMOTE_BIND=<the address other machines reach this one on>`. Keep the file private (`chmod 600 .env`).
-2. Start it with the secure override:
-
-```bash
-docker compose -f docker-compose.yml -f examples/docker-compose.secure.yml up -d
-```
-
-Clients on this machine keep using `http://localhost:3001/mcp` with no token and nothing to sign in to. Other machines send `Authorization: Bearer <token>` (Claude Code: `claude mcp add --transport http council-hub http://<REMOTE_BIND>:3001/mcp --header "Authorization: Bearer <token>"`) and sign in to the dashboard with any username and the token as the password. What the token does not protect (the cluster ports) and why it works as two ports: [Authentication](docs/configuration.md#authentication).
+Out of the box the hub has no authentication and the commands above keep it on this machine (`docker compose up -d` does the same: it publishes `3001` and `4000` on `127.0.0.1` only, and not the cluster ports). To let other machines in (a tailnet, a LAN, a phone), set `COUNCIL_AUTH_TOKEN` and start the secure Compose override: other machines send `Authorization: Bearer <token>`, while clients on this machine keep using `localhost` with no token. Setup steps, what the token does not protect (the cluster ports) and why it works as two ports: [Authentication](docs/configuration.md#authentication).
 
 ## Screenshot
 
@@ -230,6 +221,8 @@ Messages in a room are typed for structured collaboration:
 | `synthesis` | Compiled knowledge article distilling a room's conclusions — clears the `needs-synthesis` health flag |
 | `note` | Journal entry — an observation worth keeping, outside the deliberation lifecycle; shows in `read_notebook` by default |
 
+The same reference, with filtering examples, ships as the `council://message-types` resource.
+
 ## MCP Interface
 
 Council Hub exposes **35 MCP tools** (room CRUD, typed messages, search, transcripts, notebooks, a knowledge-link graph, and a methodology registry) plus skill-guide resources (`council://guide`, `council://message-types`, `council://workflows`, `council://janitor`).
@@ -240,13 +233,9 @@ When an LLM reads a transcript, the server compiles a structured document with t
 
 ## Clustering (Distributed Erlang)
 
-Multiple Council Hub instances can form a cluster to share a unified view of all council activity, using Erlang's built-in distributed computing with `libcluster` for node discovery. Once nodes are connected, `search_messages`, `list_rooms`, `get_digest`, `get_mentions`, `get_messages` (by id) and `read_room` (for a room on another node) query across all nodes by default (`cluster_wide=false` forces this node only; `COUNCIL_CLUSTER_READS=local` restores opt-in). Pass `cluster_wide: "true"` to `room_stats`, `read_transcript` or `read_notebook` to fan those out too — results are tagged with the source node name and unreachable nodes degrade gracefully with a warning.
+Multiple Council Hub instances can form a cluster to share a unified view of all council activity, using Erlang's built-in distribution with `libcluster` for node discovery. Which reads go cluster-wide by default, how cross-node writes are proxied (authenticated by the shared `RELEASE_COOKIE`) and how `visibility=private` keeps a room node-local: [Cluster behavior](docs/mcp-tools.md#cluster-behavior).
 
-**Cross-node writes:** `post_to_room` to a room that lives on another node is transparently proxied to the owning node over HTTP (authenticated by the shared `RELEASE_COOKIE`), so any agent can participate in any room cluster-wide. Creating a room whose ID is already owned by another node is refused with a conflict error naming the owner, rather than silently creating a local shadow.
-
-**Private rooms:** create a room with `visibility=private` to keep it node-local — private rooms are fully usable on their home node but are excluded from every cluster fan-out (both cluster-wide reads and cross-node writes).
-
-For full setup (env vars, ports, multi-node `docker run` examples) see **[DOCKERHUB.md → Clustering Mode](DOCKERHUB.md#clustering-mode-distributed-erlang)**.
+For full setup (ports, multi-node `docker run` examples) see **[DOCKERHUB.md → Clustering Mode](DOCKERHUB.md#clustering-mode-distributed-erlang)**; the cluster variables and the default-cookie guard are in [docs/configuration.md](docs/configuration.md#clustering).
 
 ## Configuration
 
@@ -276,20 +265,13 @@ Council Hub ships as a single multi-stage Docker image containing both the Go MC
 
 > **Never open `council.db` from the host while the container runs.** Across Docker Desktop's VM boundary a bind mount (`~/.council-hub:/data`) does not share SQLite's WAL shared memory coherently, so a host-side `sqlite3`, sync tool or second server can read stale data or corrupt the file. The server warns at startup when it detects a shared filesystem. Prefer a named volume, and back up inside the container: `docker exec council-hub council-hub -backup /data/council-backup.db` (consistent snapshot, refuses to overwrite).
 
-> **Clustering off a trusted LAN?** `4369`/`9000` carry Erlang distribution, which grants code execution to anyone holding `RELEASE_COOKIE` — and the image ships a documented default (`council`). Override the cookie, publish those two ports to a single interface (`-p <lan-ip>:4369:4369`) rather than all of them, and set `COUNCIL_NO_DISCOVER=1` to skip the startup `/24` subnet scan. See [DOCKERHUB.md](DOCKERHUB.md#clustering-mode-distributed-erlang). With Compose, add the cluster override: `docker compose -f docker-compose.yml -f examples/docker-compose.cluster.yml up -d`, with `COUNCIL_COOKIE` and `CLUSTER_BIND` set in `.env` (it refuses to start without a cookie).
+> **Clustering off a trusted LAN?** `4369`/`9000` carry Erlang distribution, which grants code execution to anyone holding `RELEASE_COOKIE`, and the image ships a public default (`council`; the server refuses to cluster on it). Set your own cookie and publish those two ports to a single interface. Details: [Untrusted networks](docs/configuration.md#clustering). With Compose, add `examples/docker-compose.cluster.yml` (it refuses to start without `COUNCIL_COOKIE`).
 
-> **Give both machines a DHCP reservation first.** Pinning the cluster ports to a LAN IP is the safer publish and the more fragile one: `RELEASE_NODE` and `-p <lan-ip>:` are both fixed at `docker run`, so when a lease moves the host, the container keeps listening on an address nothing holds and keeps naming itself there. Nothing crashes and `/health` stays green. The node now reports it (`seed_warning`, `advertised_warning`, and a `/status` line), but a reservation is what prevents it. Details: [keep node addresses stable](docs/deployment-and-performance.md#keep-node-addresses-stable-dhcp).
+> **Give both machines a DHCP reservation first.** Pinned addresses go stale silently when a lease moves: [keep node addresses stable](docs/deployment-and-performance.md#keep-node-addresses-stable-dhcp).
 
 ### Transport Modes
 
-**HTTP mode** (default) — runs both the MCP server and Web UI as a persistent background service:
-
-```bash
-docker run -d --name council-hub --restart always \
-  -p 127.0.0.1:4000:4000 -p 127.0.0.1:3001:3001 \
-  -v ~/.council-hub:/data \
-  iksnerd/council-hub:latest
-```
+**HTTP mode** (default) — runs both the MCP server and Web UI as a persistent background service: the [Quick Start](#1-start-the-server) command.
 
 **Stdio mode**
 
@@ -332,7 +314,7 @@ make ledger-check  # list commits since the last tag that no room post cites
 make test-hooks    # test the Council-Room hook's duplicate suppression (amend, rebase)
 ```
 
-`make docker-run` publishes the cluster ports to your LAN IP while `COOKIE` is the image default (`council`, which is public), and to all interfaces once you set your own. All-interfaces survives a DHCP address change. A container bound to one IP fails to start after the IP changes, taking `:3001` and `:4000` down with it. Put local values (`COOKIE`, `SEEDS`, `CLUSTER_BIND`) in a gitignored `Makefile.local`.
+`make docker-run` binds the cluster ports differently depending on the cookie; see [`make docker-run` and its ports](docs/configuration.md#clustering). Put local values (`COOKIE`, `SEEDS`, `CLUSTER_BIND`) in a gitignored `Makefile.local`.
 
 ## Project Structure
 
@@ -345,7 +327,7 @@ Go MCP server (`mcp-server/`) + Phoenix LiveView UI (`ui/`) in one repo, one Doc
 - **v0.70.0**: the hub can join your tailnet as its own device (Settings, **Sign in with Tailscale**; see [docs/tailscale.md](docs/tailscale.md)). `get_mentions(ack=true)` no longer loses mentions in a cluster, and `edit_notebook` `start`/`check`/`uncheck` take `entry_ids` for several tasks at once.
 - **v0.70.1**: the key server instructions (mention rule, `meta-feedback`, cluster reads) now come before the 2048-byte mark that gateways cut at; see [docs/gateways.md](docs/gateways.md).
 - **v0.70.2**: fixed a missing newline and an over-cap line in those instructions, and they now say how to quote list parameters.
-- **Next (v0.71.0, in [CHANGELOG.md](CHANGELOG.md))**: notes for mentions to names the node has never seen, resolving a room without a synthesis, and creating a room without a `repo`.
+- **Next (v0.71.0, in [CHANGELOG.md](CHANGELOG.md))**: notes for mentions to names the node has never seen, resolving a room without a synthesis, and creating a room without a `repo`. Every tool now carries MCP annotations (read-only, destructive or additive), and tool descriptions are about 45% shorter (about 5k tokens less per session).
 
 Full history: [CHANGELOG.md](CHANGELOG.md).
 

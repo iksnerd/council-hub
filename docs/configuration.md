@@ -10,8 +10,8 @@ Environment variables for the MCP server, the Phoenix web UI, and clustering.
 |----------|---------|-------------|
 | `COUNCIL_DB` | `council.db` (image: `/data/council.db`) | Path to the SQLite database |
 | `COUNCIL_TRANSPORT` | `stdio` (image: `http`) | Transport mode: `stdio` or `http` |
-| `COUNCIL_UI` | `on` | In `http` mode, `off` skips the Phoenix dashboard and runs the Go server alone (~12 MiB idle instead of ~180–240 MiB). Local reads and cross-node writes still work; `cluster_wide` reads do not, since they fan out through Phoenix |
-| `COUNCIL_CLUSTER_READS` | `auto` | `auto`: discovery reads (`search_messages`, `list_rooms`, `get_digest`, `get_mentions`, `get_messages` by id, `read_room`) go cluster-wide when at least one peer is connected. `local`: reads stay on this node unless the caller passes `cluster_wide=true`. An explicit `cluster_wide` always wins |
+| `COUNCIL_UI` | `on` | In `http` mode, `off` skips the Phoenix dashboard and runs the Go server alone (~12 MiB idle instead of ~180–240 MiB). Local reads and cross-node writes still work; `cluster_wide` reads do not, since they fan out through Phoenix. The image healthcheck then probes `/health` on `COUNCIL_HTTP_ADDR` instead of the dashboard |
+| `COUNCIL_CLUSTER_READS` | `auto` | `auto`: discovery reads (`search_messages`, `list_rooms`, `get_digest`, `get_mentions`, `get_messages` by id, `read_room`) go cluster-wide when at least one peer is connected. `local`: reads stay on this node unless the caller passes `cluster_wide=true`. An explicit `cluster_wide` always wins. What goes cluster-wide: [Cluster behavior](mcp-tools.md#cluster-behavior) |
 | `COUNCIL_HTTP_ADDR` | `:3001` | HTTP server bind address |
 | `COUNCIL_DEBUG` | `0` | Set to `1` for verbose debug logging |
 | `COUNCIL_PHOENIX_URL` | `http://127.0.0.1:4000` | Phoenix internal API URL (used for cluster-wide queries) |
@@ -24,12 +24,12 @@ Environment variables for the MCP server, the Phoenix web UI, and clustering.
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `COUNCIL_DB_PATH` | — | Path to the SQLite database (read-only) |
-| `COUNCIL_AUTHOR` | `claude-code` | Agent name for the @mentions panel (highlights messages mentioning this agent) |
+| `COUNCIL_AUTHOR` | `claude-code` | Agent name for the @mentions panel (highlights messages mentioning this agent). The channel plugin reads it too, as the author whose own messages it does not echo back |
 | `SECRET_KEY_BASE` | auto-generated | Phoenix session signing key |
 | `PHX_HOST` | `localhost` | Phoenix hostname |
 | `PORT` | `4000` | Phoenix HTTP port |
 | `ERL_FLAGS` | `+S 2:2 +SDio 1 +sbwt none +sbwtdcpu none +sbwtdio none` | BEAM flags. The default caps schedulers and disables busy-waiting, which cuts idle memory and CPU by about a quarter. Export your own to override |
-| `COUNCIL_AUTH_TOKEN` | — | Shared token for `/mcp`, the dashboard and `/socket`; unset = auth off, minimum 16 characters. See [Authentication](#authentication) |
+| `COUNCIL_AUTH_TOKEN` | — | Shared token for `/mcp`, the dashboard and `/socket`; unset = auth off, minimum 16 characters (a shorter one stops the Go server and the dashboard from starting). See [Authentication](#authentication) |
 | `COUNCIL_TRUSTED_PORT` | — | Second dashboard listener without the token requirement, for clients on host loopback; must differ from `PORT`. See [Local trust](#local-trust-two-listeners) |
 | `COUNCIL_TRUSTED_ADDR` | — | Second MCP (`/mcp`) listener without the token requirement, for clients on host loopback, e.g. `:3002`; must differ from `COUNCIL_HTTP_ADDR`. Set it together with `COUNCIL_TRUSTED_PORT`. See [Local trust](#local-trust-two-listeners). |
 | `COUNCIL_FORCE_SSL` | — | `true` redirects http→https. Only enable behind a reverse proxy that sets `x-forwarded-proto`; the server does not terminate TLS, and localhost is always exempt |
@@ -38,6 +38,9 @@ Environment variables for the MCP server, the Phoenix web UI, and clustering.
 | `COUNCIL_CLIENT` | `council-inbox` | Client tools: harness label `council-inbox watch` reports to presence. See [agent-inbox.md](agent-inbox.md) |
 | `COUNCIL_PRESENCE_URL` | `ws://localhost:4000/socket/websocket?vsn=2.0.0` | Client tools: dashboard WebSocket for `council-inbox watch`. See [agent-inbox.md](agent-inbox.md) |
 | `COUNCIL_INBOX_DEBUG` | off | Client tools: `1` makes `council-inbox --hook` write errors to stderr. See [agent-inbox.md](agent-inbox.md) |
+| `COUNCIL_ROOMS` | `*` | Channel plugin: rooms to watch (`*` = all active rooms, or a comma-separated list). See [channel-plugin/README.md](../channel-plugin/README.md) |
+| `COUNCIL_POLL_INTERVAL` | `3000` | Channel plugin: milliseconds between checks for new messages |
+| `COUNCIL_CHANNEL_DEBUG` | off | Channel plugin: `1` logs watch bookkeeping, per-tick counts and one line per delivered notification to stderr |
 | `PHX_SERVER` | `true` in the image | Internal: makes the release start the Phoenix endpoint. Set by the Dockerfile; leave it |
 | `POOL_SIZE` | `5` | Internal: Ecto connection pool size for the dashboard's read-only database |
 | `DNS_CLUSTER_QUERY` | — | Internal: Phoenix `DNSCluster` query; the image clusters through `COUNCIL_SEEDS`, so leave it unset |
@@ -104,6 +107,12 @@ openssl rand -hex 32
 docker run -e COUNCIL_AUTH_TOKEN=<token> ...   # visible to anyone who can run `docker inspect` here
 ```
 
+Remote access with Compose: put `COUNCIL_AUTH_TOKEN=<token>` and `REMOTE_BIND=<the address other machines reach this one on>` in a `.env` next to `docker-compose.yml` (keep it private: `chmod 600 .env`, never commit it), then start the secure override from the repository:
+
+```bash
+docker compose -f docker-compose.yml -f examples/docker-compose.secure.yml up -d
+```
+
 Unset or empty means auth is off and nothing changes. A set token must be at least 16 characters. A shorter one stops the dashboard process from booting, with an error that names the variable and the minimum (never the value), so a weak token never runs silently.
 
 | Surface | Credential |
@@ -124,6 +133,18 @@ The dashboard's live updates run over the LiveView websocket `/live`. It needs t
 **Loopback is exempt.** Requests whose peer address is loopback (`127.0.0.1`, `::1`) skip the dashboard check. The container healthcheck (`wget http://localhost:4000`) and the Go server's calls to Phoenix's internal cluster API come from inside the container and carry no credentials. Traffic from outside the container, including a browser on the same host, arrives from the Docker bridge address, not loopback, so that browser logs in once like any other client.
 
 `/status` shows "Authentication: on", or "Authentication: off" with a warning that anyone who can reach the port can read the dashboard. Use HTTPS in front of the dashboard on any network you do not control: Basic auth sends the token with every request.
+
+### Clients and troubleshooting
+
+| Who | Address | Credentials |
+|-----|---------|-------------|
+| Clients on this machine | `http://localhost:3001/mcp`, `http://localhost:4000` | none |
+| Other machines | `http://<REMOTE_BIND>:3001/mcp`, `http://<REMOTE_BIND>:4000` | the token |
+
+- Claude Code on another machine needs the header: `claude mcp add --transport http council-hub http://<REMOTE_BIND>:3001/mcp --header "Authorization: Bearer <token>"`. Codex CLI: add `bearer_token_env_var = "COUNCIL_AUTH_TOKEN"` to that server's table in `~/.codex/config.toml` and export the variable (`codex mcp get council-hub` lists the field). The dashboard asks for a login: any username, the token as the password.
+- A client without the token gets `401`. Claude Code shows that as a "needs authentication" / sign-in prompt; there is nothing to sign in to. Add the header. Sessions that were already open keep their old config: run `/mcp` or restart them.
+- `/health` warns about the token-plus-default-cookie combination as `auth_warning`.
+- A token passed with `-e` is visible to anyone who can run `docker inspect` on the machine, and the `.env` route has the same exposure, so treat the host as trusted. Do not paste the token into a command line, a script a tool will echo back, or a chat: put it in a `0600` file and read it from there.
 
 ### Local trust (two listeners)
 
@@ -158,15 +179,19 @@ The trusted listener binds all interfaces inside the container; the container ne
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `RELEASE_COOKIE` | `council` | Shared secret — must match on all nodes; also authenticates cross-node write proxies. The default is public. `/health` reports `cookie_is_default` (a boolean, never the cookie), and `/status` warns when the default is in use while clustering is. The same default applies under `docker run`, `docker compose` and `make docker-run`, so moving a node between them does not change its cookie |
-| `COUNCIL_ALLOW_DEFAULT_COOKIE` | — | **The container refuses to start** when `RELEASE_COOKIE` is the default `council` and the node is clustering (`COUNCIL_SEEDS` is non-empty after seed resolution and LAN discovery). The error names `COUNCIL_COOKIE`/`RELEASE_COOKIE`. Under `docker run`, set `RELEASE_COOKIE` (only the Compose files map `COUNCIL_COOKIE` in `.env` to it). Set your own cookie, identical on every peer, or set this to `1` to accept the risk on a network you trust. A single node with no seeds starts as before and only logs a warning. |
+| `COUNCIL_ALLOW_DEFAULT_COOKIE` | — | **Since v0.69.0 the container refuses to start** when `RELEASE_COOKIE` is the default `council` and the node is clustering (`COUNCIL_SEEDS` is non-empty after seed resolution and LAN discovery). The error names `COUNCIL_COOKIE`/`RELEASE_COOKIE`. Under `docker run`, set `RELEASE_COOKIE` (only the Compose files map `COUNCIL_COOKIE` in `.env` to it). Set your own cookie, identical on every peer, or set this to `1` to accept the risk on a network you trust. A single node with no seeds starts as before and only logs a warning. |
 | `RELEASE_NODE` | `council_hub@127.0.0.1` | Unique node name with reachable IP |
 | `COUNCIL_SEEDS` | — | Peers to connect to — bare IPs (`192.168.0.5`), hostnames (`bob`, MagicDNS), or full `node@ip`. Resolved via `:3001/health`. Omit for LAN auto-discovery. |
-| `COUNCIL_NO_DISCOVER` | `0` | Set to `1` to skip the LAN subnet scan on startup (useful on VPN where scanning is unnecessary) |
-| `COUNCIL_GOSSIP` | `1` | UDP-multicast peer discovery, running alongside `COUNCIL_SEEDS` so a changed address is not fatal to the link. Set to `0` to disable. Inert where multicast cannot reach (a bridged container, most VPNs) |
+| `COUNCIL_NO_DISCOVER` | `0` | Set to `1` to skip the LAN subnet scan on startup (useful on VPN where scanning is unnecessary). With `COUNCIL_SEEDS` unset the entrypoint probes all 254 addresses of the `/24` on port 4369 at every container start, which to network monitoring looks like host reconnaissance. Set it on any network you do not own |
+| `COUNCIL_GOSSIP` | `1` | UDP-multicast peer discovery, running alongside `COUNCIL_SEEDS` so a changed address is not fatal to the link. Seeds name peers by address, and on DHCP an address is a lease, not an identity. Set to `0` to disable. Inert where multicast cannot reach (a bridged container, most VPNs), so it is a safety net, never the mechanism to rely on |
 | `COUNCIL_PEER_MCP_PORT` | `3001` | Port used to reach peer nodes' MCP servers for cross-node writes |
 | `COUNCIL_CLUSTER_ADMIN_TOKEN` | — | Enables the UI Cluster Settings page (`/settings`) for live peer connect/disconnect. Unlock by visiting `/settings?token=<token>` once. Unset = page disabled |
-| `COUNCIL_NODE_DRIFT_CHECK` | — | `1` watches for `RELEASE_NODE` going stale after a DHCP change. Only meaningful with `--network host`; under bridge networking the container cannot see the host's address. Enabled automatically when the entrypoint auto-detects the node name |
+| `COUNCIL_NODE_DRIFT_CHECK` | — | `1` watches for `RELEASE_NODE` going stale after a DHCP change. Off by default; only meaningful with `--network host` and an explicitly set `RELEASE_NODE`; under bridge networking the container cannot see the host's address. Enabled automatically when the entrypoint auto-detects the node name |
 | `COUNCIL_NODE_AUTODETECTED` | — | **Set by `entrypoint.sh`, not by hand.** Exported when the entrypoint derived `RELEASE_NODE` from the container's own default route. It is what makes the node-identity drift check meaningful: the name and the later measurement then come from the same network namespace. Listed here because it shows up in `docker inspect` and in drift-check debugging, not because you should set it. |
+
+**Untrusted networks.** Erlang distribution grants code execution to anyone holding the cookie. Set your own `RELEASE_COOKIE` (`-e RELEASE_COOKIE="$(openssl rand -hex 32)"`, identical on every peer), publish `4369` and `9000` to one address (`-p <lan-ip>:4369:4369 -p <lan-ip>:9000:9000`) rather than every interface, VPN adapters included, and set `COUNCIL_NO_DISCOVER=1`. Pinning to one address makes a DHCP reservation necessary: see [Keep node addresses stable](deployment-and-performance.md#keep-node-addresses-stable-dhcp).
+
+**Compose variables.** The Compose files map `COUNCIL_COOKIE` to `RELEASE_COOKIE` and `COUNCIL_NODE_NAME` to `RELEASE_NODE`; under plain `docker run` set `RELEASE_COOKIE` and `RELEASE_NODE` directly.
 
 **Cluster warnings on `/health`.** Besides `seed_warning` (why the seeds did not link: a cookie mismatch, a stale node name, an undialable peer) and `advertised_warning` (nothing answers on the address this node advertises), `/health` and `/status` carry `advertised_lan_warning` when `RELEASE_NODE` holds a private LAN address (10.x, 172.16-31.x or 192.168.x) and clustering is intended, meaning `COUNCIL_SEEDS` is set or a peer is connected. A private address stops working whenever DHCP gives the host a new one. Use a Tailscale address or a stable hostname. A single node that never clusters does not see it.
 
