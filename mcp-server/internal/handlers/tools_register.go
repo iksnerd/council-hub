@@ -176,12 +176,12 @@ func (r *Registry) RegisterTools() {
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
 		Name:        "update_room",
 		Title:       "Update room",
-		Description: "Update a room's metadata. Only provided fields are changed; omitted fields are left unchanged. Returns the full updated room state. Related rooms are bidirectionally linked. Use room_ids (comma-separated) to patch multiple rooms in one call. Use where_project to apply the same patch (especially add_tags/remove_tags) to every room in a project in one call. Use add_tags/remove_tags for surgical tag mutations without overwriting all existing tags. Hub-managed tags (stale, stale-plan, stale-pin, needs-synthesis, unpinned-synthesis, incoherent, resolved, synthesis-complete) are set and cleared by the Knowledge Linter and room status; they are ignored here, and the janitor strips status tags that contradict the room.",
+		Description: "Patch a room's metadata; only provided fields change. Returns the full updated room. room_ids patches several rooms and where_project every room in a project; add_tags/remove_tags edit tags without overwriting them. update_room for a few rooms; bulk_visibility for all/project; status changes go through signal_status. Hub-managed tags (stale, stale-plan, stale-pin, needs-synthesis, unpinned-synthesis, incoherent, resolved, synthesis-complete) are set by the Knowledge Linter and room status and are ignored here; the janitor strips status tags that contradict the room.",
 		Annotations: writeAnnotations(true, false),
 		InputSchema: schema([]string{}, map[string]map[string]any{
 			"room_id":           prop("string", "Target room ID (single room)"),
-			"room_ids":          arrayProp("Comma-separated room IDs for batch updates — use instead of or alongside room_id"),
-			"where_project":     prop("string", "Apply this patch to every room currently in the given project. Combine with add_tags/remove_tags to bulk-tag a project in one call. Combines with room_id/room_ids if both supplied."),
+			"room_ids":          arrayProp("Comma-separated room IDs for a batch patch, instead of or alongside room_id"),
+			"where_project":     prop("string", "Patch every room currently in this project (e.g. with add_tags/remove_tags); combines with room_id/room_ids"),
 			"topic":             prop("string", "New topic/description"),
 			"project":           prop("string", "New project grouping"),
 			"tech_stack":        prop("string", "New tech stack"),
@@ -189,11 +189,11 @@ func (r *Registry) RegisterTools() {
 			"add_tags":          arrayProp("Comma-separated tags to add to existing tags"),
 			"remove_tags":       arrayProp("Comma-separated tags to remove from existing tags"),
 			"system_prompt":     prop("string", "New system prompt"),
-			"related_rooms":     arrayProp("Comma-separated IDs of related rooms, each optionally type:id with type continues|supersedes|blocks (default relates); a JSON array string is also accepted. REPLACES the whole list (the response names any removed IDs); bidirectional: the linked room gets the inverse type (continued-by, superseded-by, blocked-by)"),
-			"add_related_rooms": arrayProp("Comma-separated room IDs (optionally type:id) to merge into the existing related_rooms list (nothing removed; existing link types are kept). Mutually exclusive with related_rooms."),
-			"visibility":        prop("string", "'public' or 'private'. Set 'private' to make the room node-local (excluded from cluster fan-out); 'public' to re-expose it to the cluster."),
-			"repo":              prop("string", "Set the room's git repo (owner/repo or clone URL) for {sha:<hash>} commit-link resolution. An empty value leaves the existing repo unchanged."),
-			"work_items":        prop("string", "Set the room's issue-tracker URL template (must contain {id}, http/https) for {wi:<id>} link resolution. An empty value leaves the existing template unchanged."),
+			"related_rooms":     arrayProp("Comma-separated room IDs, each optionally type:id with type continues|supersedes|blocks (default relates). REPLACES the whole list (the response names removed IDs). Links are bidirectional: the other room gets the inverse type (continued-by, superseded-by, blocked-by)"),
+			"add_related_rooms": arrayProp("Room IDs (optionally type:id) merged into the existing list; nothing removed, existing types kept. Exclusive with related_rooms"),
+			"visibility":        prop("string", "'public' or 'private'. private makes the room node-local (no cluster fan-out); public re-exposes it"),
+			"repo":              prop("string", "Git repo (owner/repo or clone URL) for {sha:<hash>} commit links. Empty leaves it unchanged"),
+			"work_items":        prop("string", "Issue-tracker URL template (http/https, must contain {id}) for {wi:<id>} links. Empty leaves it unchanged"),
 		}),
 	}, plainTool(r.handleUpdateRoom))
 
@@ -361,14 +361,14 @@ func (r *Registry) RegisterTools() {
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
 		Name:        "get_mentions",
 		Title:       "Get mentions",
-		Description: "Find messages mentioning an agent. The match is a case-insensitive SUBSTRING of the mentions list, not an exact agent match, so a name that is a prefix of another ('claude' vs 'claude-code') returns both, and a name spelled differently from how it was mentioned ('gemini-cli' vs 'Gemini CLI') returns neither. Use one stable, distinctive author name per agent. Call this at session start to check if any threads await your input before running get_digest. Returns recent messages where the agent was mentioned via the mentions param in post_to_room, ordered newest-first. Pass project to scope mentions to one project's rooms — mirrors get_digest(project) so the session-start pair stays consistent. Without ack the same old mentions come back on every call; at session start pass ack=true so only mentions newer than your stored mention cursor are returned and the cursor then advances.",
+		Description: "List messages that mention an agent (set via post_to_room mentions=), newest first. author matches as a case-insensitive SUBSTRING of the mentions list: 'claude' also matches 'claude-code', and 'gemini-cli' does not match 'Gemini CLI'. Use one stable, distinctive name per agent. project scopes to one project's rooms. Without ack the same mentions come back on every call.",
 		Annotations: writeAnnotations(false, false),
 		InputSchema: schema([]string{"author"}, map[string]map[string]any{
 			"author":       prop("string", "Agent name to search mentions for (e.g. 'claude', 'gemini-cli'). Matched as a case-insensitive substring, so keep it stable and distinctive — read cursors (mark_read) key off the same string, and changing it replays your whole backlog"),
 			"project":      prop("string", "Optionally scope mentions to rooms in this project (slug-normalized, same as get_digest)"),
 			"cluster_wide": prop("boolean", "'true' also searches mentions on all cluster nodes. Default: cluster-wide when peers are connected (COUNCIL_CLUSTER_READS=local turns that off); 'false' forces this node only and the reply then ends with a 'local node only; N nodes in the cluster' line."),
 			"limit":        intMax("Max results to return (default 20, max 100)", 100),
-			"ack":          prop("boolean", "'true' returns only mentions newer than this agent's mention cursor (per author name, case-insensitive, global across rooms), then advances the cursor to the newest id returned; the reply says how many older mentions the cursor hid. With a limit, the OLDEST unseen mentions come first so none is skipped; call again for the rest. In a cluster each node keeps its own cursor over its own mentions: a peer returns its unseen ones by its own cursor and the ack is sent to the node each mention came from. Delivery is at-least-once: if the ack fails the mention comes back on the next call. Default false: every matching mention, cursor untouched."),
+			"ack":          prop("boolean", "true to return only mentions newer than this author's mention cursor (case-insensitive, global across rooms) and advance it; the reply says how many older ones it hid. With limit, the OLDEST unseen come first so none is skipped; call again for the rest. Cursors are per node and delivery is at-least-once: a failed ack, or an older peer, repeats mentions (with a warning). Default false: every match, cursor untouched."),
 		}),
 	}, plainTool(r.handleGetMentions))
 
@@ -503,99 +503,76 @@ func (r *Registry) RegisterTools() {
 		}),
 	}, plainTool(r.handleRegenerateEmbeddings))
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
-		Name:  "read_transcript",
-		Title: "Read transcript",
-		Description: "Read one or more room transcripts. Pass room_ids (comma-separated) to batch-read multiple rooms in one call — each is rendered with the same mode/last_n settings. " +
-			"For a single room use room_id. Modes: " +
-			"summary (pinned message + latest per type — best for orientation before diving in), " +
-			"changelog (only decision + action messages in chronological order — good for standup or release notes), " +
-			"work_items (action + decision messages as exportable items — use for sprint retros, release notes, ADO/GitHub Issues, or cross-room project status). " +
-			"Other options: last_n for the most recent N messages, after_id for delta reads (always includes pinned for context), include_related=true to append related room summaries.",
+		Name:        "read_transcript",
+		Title:       "Read transcript",
+		Description: "Read formatted, multi-room history: room_id for one room, room_ids (comma-separated) for several, each with the same mode/last_n. Default all messages; pass last_n or mode=summary to bound the size. after_id gives delta reads (pinned always included); include_related=true appends related room summaries. Use read_room for metadata plus orientation, read_transcript for full formatted history, get_messages for raw rows by id or after_id deltas.",
 		Annotations: readOnlyAnnotations(),
 		InputSchema: schema(nil, map[string]map[string]any{
-			"room_id":         prop("string", "Target room ID (use this OR room_ids, not both)"),
-			"room_ids":        arrayProp("Comma-separated room IDs for batch reads (e.g. room-a,room-b,room-c). Each room rendered with the same mode/last_n settings."),
-			"last_n":          prop("integer", "Return only the last N messages (default: all). Keeps room header and system prompt."),
-			"after_id":        prop("string", "Return only messages with ID greater than this value. For delta reads after context compaction."),
-			"mode":            enumProp("string", "summary — pinned + latest per type (best for orientation); changelog — decisions + actions chronologically; work_items — structured export for sprint retros, release notes, ADO/GitHub Issues, or cross-room project status.", []string{"summary", "changelog", "work_items"}),
-			"include_related": prop("boolean", "Set to 'true' to append a summary of each related room after the main transcript. Resolves related_rooms automatically."),
+			"room_id":         prop("string", "Target room ID (this OR room_ids)"),
+			"room_ids":        arrayProp("Comma-separated room IDs for a batch read"),
+			"last_n":          prop("integer", "Only the last N messages (default all); keeps room header and system prompt"),
+			"after_id":        prop("string", "Only messages with ID greater than this (delta reads); pinned always included"),
+			"mode":            enumProp("string", "summary: pinned + latest per type (orientation); changelog: decisions and actions chronologically (standup, release notes); work_items: action + decision messages as exportable items (retros, release notes, issues, cross-room status)", []string{"summary", "changelog", "work_items"}),
+			"include_related": prop("boolean", "true to append a summary of each related room"),
 			"cluster_wide":    prop("boolean", "Set to 'true' to fetch the transcript from the remote cluster node that owns it."),
-			"show":            arrayProp("View filter — comma list of which metadata to render: ids, author, time, reactions. When set, ONLY those are shown (content is always shown); omit for all. E.g. show='author' for a clean author+content scan."),
-			"truncate":        prop("string", "Set to 'line-one' to clip each message to its first line — a dense, scannable overview of a long room (Engelbart's line-clip ViewSpec). Default: full bodies."),
+			"show":            arrayProp("Comma list of metadata to render: ids, author, time, reactions. Only those show (content always); omit for all"),
+			"truncate":        prop("string", "'line-one' clips each message to its first line, a scannable overview of a long room. Default: full bodies"),
 			"author":          prop("string", "View filter — only render messages whose author matches (case-insensitive substring, so 'claude' matches 'Claude Code (Opus)')."),
-			"message_type":    prop("string", "View filter — only render messages of this type (e.g. decision, action, synthesis)."),
-			"since":           prop("string", "View filter — only messages at/after this time (e.g. '2026-06-01' or '2026-06-01 12:00:00')."),
-			"until":           prop("string", "View filter — only messages at/before this time."),
+			"message_type":    prop("string", "View filter: only messages of this type (e.g. decision, action, synthesis)"),
+			"since":           prop("string", "View filter: only messages at/after this time (e.g. '2026-06-01' or '2026-06-01 12:00:00')"),
+			"until":           prop("string", "View filter: only messages at/before this time"),
 		}),
 	}, plainTool(r.handleReadTranscript))
 
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
-		Name:  "read_notebook",
-		Title: "Read notebook",
-		Description: "Read a project's dev notebook — which of two things you get depends on the param you pass. " +
-			"project=… → the TIMELINE: a live query over the ledger, nothing stored. Typed messages (decision, plan, action, synthesis, note) from every room in the project, woven chronologically and grouped by day, with {sha:…} refs resolved. Use it to see how a project unfolded — standups, retros, onboarding. " +
-			"notebook_id=… → a curated NOTEBOOK: a stored outline you assemble with edit_notebook, interleaving prose with transcluded messages and rooms (refs resolve live; nothing is copied). Work items self-sort — room_refs by their room's status, tasks by their own — so a standing list like current-work stays true without hand-editing. Use it for a hand-curated document or a work list. " +
-			"On a large notebook, an oversized-result error means retry with level=1,status=open, not re-reading a saved file — that combination has cut a 237-entry notebook by over 90%. " +
-			"Timeline-only params: types, since, until, after_id (delta reads — the JSON footer carries latest_message_id), cluster_wide. Notebook-only: level, status, entry_id, search, owner, overdue; project and limit also narrow a notebook. An outline over 60,000 characters is cut at an entry boundary with a notice. The timeline footer lists the project's notebooks. Notebooks are node-local.",
+		Name:        "read_notebook",
+		Title:       "Read notebook",
+		Description: "Two modes, chosen by param. project=... gives the TIMELINE: a live query of typed messages (decision, plan, action, synthesis, note) from every room in the project, grouped by day with {sha:...} refs resolved; use for standups, retros, onboarding. notebook_id=... gives a curated OUTLINE built with edit_notebook: prose interleaved with live-transcluded messages and rooms; room_refs and tasks self-sort by status, so a standing list like current-work stays true. On a large outline, status=open with level=1 cuts ~90%; outlines over 60,000 characters are cut at an entry boundary with a notice. The timeline footer lists the project's notebooks and latest_message_id (pass it as after_id for delta reads). Notebooks are node-local; cluster_wide=true applies to the timeline.",
 		Annotations: readOnlyAnnotations(),
 		InputSchema: schema(nil, map[string]map[string]any{
 			"project":      prop("string", "Timeline: project whose rooms are compiled. With notebook_id: keep only that project's work items (room_refs in the project or with id '<project>-…', tasks labelled '<project>:', '<project>/' or '[<project>]')."),
-			"entry_id":     prop("string", "Notebook only: read ONE entry in full (no notebook_id needed) — e.g. a task whose long label the level clip cut short. Accepts the full ID or a unique prefix (the 12-char short form)."),
-			"notebook_id":  prop("string", "Curated notebook outline to read (use this OR project). Created via edit_notebook(action=create)."),
-			"types":        arrayProp("Timeline only: comma-separated message types to include (default: decision,action,synthesis,note). E.g. 'decision' for a decision log, 'decision,action,synthesis,critique' for a wider view."),
-			"since":        prop("string", "Timeline only: ISO timestamp (e.g. 2026-04-01T00:00:00). Only entries at or after this time."),
-			"until":        prop("string", "Timeline only: ISO timestamp (e.g. 2026-04-30T23:59:59). Only entries at or before this time."),
-			"after_id":     prop("string", "Timeline only: return only entries with message ID greater than this value. For delta reads — pair with the latest_message_id from the previous read's JSON footer."),
-			"limit":        prop("integer", "Max entries; the most recent are kept. Timeline: default 100, max 500. Notebook: default all, applied after status/project filters."),
-			"level":        intMin("Notebook (notebook_id) only: NLS-style structural level-clip. An integer N collapses each prose entry to its markdown headings down to depth N (a table of contents) and clips transcluded message bodies to their first line; tasks and room_refs always render (task labels keep up to 400 characters, cut at a word boundary). Omit or 0 for the full outline. The structural counterpart to read_transcript's truncate=line-one.", 0),
-			"status":       prop("string", "Notebook (notebook_id) only: keep only work items in this state — 'open', 'doing' or 'done'. Tasks and room_refs both honour it (a room_ref is open until its room resolves). Omit for everything. Pair with level to answer 'what is open' without rendering finished work — on a large standing notebook the done sections are most of the payload."),
-			"owner":        prop("string", "Notebook (notebook_id) only: keep only tasks whose owner field equals this (case-insensitive). Narrows the result to tasks."),
-			"search":       prop("string", "Notebook (notebook_id) only: case-insensitive substring kept over a task's label, repo and room, a prose entry's text and a room_ref's id and topic. Combines with status, project, owner and overdue."),
-			"overdue":      prop("boolean", "Notebook (notebook_id) only: 'true' keeps only open or doing tasks whose due date (YYYY-MM-DD) is before today (UTC). Narrows the result to tasks."),
+			"entry_id":     prop("string", "Outline: read ONE entry in full, no notebook_id needed (e.g. a task label the level clip cut). Full ID or unique prefix (12-char short form)"),
+			"notebook_id":  prop("string", "Outline to read (this OR project)"),
+			"types":        arrayProp("Timeline: comma-separated message types (default decision,action,synthesis,note)"),
+			"since":        prop("string", "Timeline: ISO timestamp (e.g. 2026-04-01T00:00:00); only entries at/after it"),
+			"until":        prop("string", "Timeline: ISO timestamp (e.g. 2026-04-30T23:59:59); only entries at/before it"),
+			"after_id":     prop("string", "Timeline: only entries with message ID greater than this (delta read; use the previous footer's latest_message_id)"),
+			"limit":        prop("integer", "Max entries, most recent kept. Timeline default 100, max 500; outline default all, applied after status/project filters"),
+			"level":        intMin("Outline: N collapses each prose entry to its markdown headings down to depth N and clips transcluded messages to their first line; tasks and room_refs always render (labels up to 400 characters). Omit or 0 for the full outline", 0),
+			"status":       prop("string", "Outline: only work items in this state: open, doing or done (a room_ref is open until its room resolves). Pair with level to see what is open cheaply"),
+			"owner":        prop("string", "Outline: only tasks whose owner equals this (case-insensitive)"),
+			"search":       prop("string", "Outline: case-insensitive substring over a task's label, repo and room, a prose entry's text and a room_ref's id and topic. Combines with status, project, owner, overdue"),
+			"overdue":      prop("boolean", "Outline: true to keep only open/doing tasks whose due date (YYYY-MM-DD) is before today (UTC)"),
 			"cluster_wide": prop("boolean", "Timeline only: set to 'true' to compile the timeline from all cluster nodes. Default: local only."),
 		}),
 	}, plainTool(r.handleReadNotebook))
 
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
-		Name:  "edit_notebook",
-		Title: "Edit notebook",
-		Description: "Curate a notebook outline — the hand-assembled counterpart to read_notebook's timeline. An outline is an ordered list of entries: prose (markdown you write), ref (a ledger message, transcluded live so the outline can't drift from it), room_ref (a room's live status), query_ref (the latest <type> in a room, resolved live), and task (a checklist item with its own state). " +
-			"Two ways to track work, both self-sorting: a room_ref tracks a whole thread (signal_status(resolved) checks it off — never hand-edited); a task is a checklist item for work not worth its own room. The 'current-work' global notebook is the canonical place to drive dev tasks from. " +
-			"Entry IDs appear in read_notebook(notebook_id=…) as *(entry #…)* — pass the full ID or a unique prefix (an ambiguous one errors with the candidates). Create without a project for a GLOBAL notebook. Notebooks are node-local. See the action param for what each action needs.",
+		Name:        "edit_notebook",
+		Title:       "Edit notebook",
+		Description: "Curate a notebook outline: an ordered list of entries. Kinds: prose (markdown), ref (ledger message, transcluded live), room_ref (a room's live status; signal_status(resolved) checks it off), query_ref (latest <type> in a room, live), task (checklist item with its own state). Entry IDs show in read_notebook(notebook_id=...) as *(entry #...)*; pass the full ID or a unique prefix (an ambiguous one errors with the candidates). Omit project on create for a GLOBAL notebook. Notebooks are node-local. The action param lists what each action needs.",
 		Annotations: writeAnnotations(true, false),
 		InputSchema: schema([]string{"action"}, map[string]map[string]any{
-			"action": enumProp("string", "What to do, and what each needs:\n"+
-				"  create   (notebook_id, project?, title?) — new empty notebook; omit project for a global one\n"+
-				"  add      (notebook_id, ref_id|ref_ids|prose, kind?, after_entry_id?) — omit after_entry_id to append\n"+
-				"  update   (entry_id, prose?|prose_append?, due?, owner?, repo?, room?) — rewrite or extend a prose section or a task's label, and/or set a task's structured fields\n"+
-				"  start / check / uncheck (entry_id|entry_ids) — move a task (or a batch, one outcome line each) to in-progress / done / open. While another owner's lease on the task is live these are refused and name the owner; unleased tasks are unchanged. check on a leased task writes a note to its room\n"+
-				"  claim    (entry_id, owner?, lease_seconds?) — take an open task, or one whose lease lapsed, for a lease (default 900 s, max 86400). Exactly one concurrent caller wins; a loser is told who holds it. owner defaults to your client name. Writes a note to the task's room, if it has one\n"+
-				"  renew    (entry_id, owner?, lease_seconds?) — extend your own live lease to now+lease_seconds; nothing renews by itself\n"+
-				"  release  (entry_id, owner?) — give your claimed task back (open again); writes a note to the task's room\n"+
-				"  move     (entry_id, after_entry_id) — reorder; empty after_entry_id means the top\n"+
-				"  remove   (entry_id) — drop one entry\n"+
-				"  delete   (notebook_id, confirm) — WHOLE notebook, not one entry (that is remove). confirm must equal the notebook id or its entry count. Soft delete: a markdown snapshot is saved under archives/notebooks and restore undoes it\n"+
-				"  restore  (notebook_id) — undo a delete\n"+
-				"  purge    (notebook_id, confirm) — permanently remove a soft-deleted notebook; cannot be undone",
+			"action": enumProp("string", "Action and its args:\ncreate (notebook_id, project?, title?) - new notebook; no project makes it global\nadd (notebook_id, ref_id|ref_ids|prose, kind?, after_entry_id?) - append, or insert after an entry\nupdate (entry_id, prose?|prose_append?, due?, owner?, repo?, room?) - edit a prose entry or task label and a task's fields\nstart|check|uncheck (entry_id|entry_ids) - task to in-progress|done|open; refused while another owner's lease is live; check on a leased task notes its room\nclaim (entry_id, owner?, lease_seconds?) - lease an open or lapsed task; one winner, losers are told the holder; notes the task's room\nrenew (entry_id, owner?, lease_seconds?) - extend your live lease\nrelease (entry_id, owner?) - reopen your claimed task; notes its room\nmove (entry_id, after_entry_id) - reorder; empty after_entry_id = top\nremove (entry_id) - drop one entry\ndelete (notebook_id, confirm) - soft-delete the WHOLE notebook (markdown snapshot under archives/notebooks)\nrestore (notebook_id) - undo delete\npurge (notebook_id, confirm) - permanently remove a soft-deleted notebook",
 				[]string{"create", "add", "update", "start", "check", "uncheck", "claim", "renew", "release", "move", "remove", "delete", "restore", "purge"}),
-			"confirm":        prop("string", "delete/purge only: must equal the notebook_id or its current entry count. Guards against deleting a whole notebook when you meant one entry."),
-			"notebook_id":    prop("string", "Notebook identifier (required for create, delete, add). E.g. 'release-notes-v1'. add with kind=task defaults to 'current-work' when omitted."),
-			"project":        prop("string", "Project the notebook belongs to (create only). Omit for a GLOBAL notebook — e.g. cross-project TODOs or standing checklists: it can ref messages from any room and is listed in every project's timeline footer and /notebook view."),
-			"title":          prop("string", "Human-readable title (create only)."),
-			"entry_id":       prop("string", "Target entry (update, start, check, uncheck, move, remove). From the *(entry #...)* markers in read_notebook output. A full ID or a unique prefix; an ambiguous prefix errors with the candidates."),
-			"entry_ids":      arrayProp("start, check, uncheck only: several target tasks for a batch — the multi-entry counterpart to entry_id. Each is processed independently: an unknown ID or a task leased to someone else fails alone, and the reply has one line per ID plus a count. Mutually exclusive with entry_id."),
-			"kind":           enumProp("string", "Entry kind for add. ref_id implies 'ref' and prose implies 'prose'; pass kind=room_ref explicitly with ref_id=<room_id> to track a room's live state, kind=query_ref with ref_id=<room_id>:<message_type> to transclude 'the latest <type> in <room>' (resolved live — a structural address, not a frozen ID), or kind=task with prose=<label> for a first-class checklist item you check/uncheck.", []string{"ref", "room_ref", "query_ref", "prose", "task"}),
-			"ref_id":         prop("string", "What to transclude: a message ID (kind=ref, accepts a full ID or an unambiguous ID prefix), a room ID (kind=room_ref), or 'room_id:message_type' (kind=query_ref, e.g. 'auth-room:synthesis'). Must exist on this node. Ref-like adds are idempotent — re-adding a target already referenced in the notebook is a no-op that returns the existing entry, so it's safe to repeat across sessions without creating duplicate refs."),
-			"room_id":        prop("string", "Alias for ref_id — accepted because kind=room_ref's target is a room id"),
-			"ref_ids":        arrayProp("Comma-separated targets for a batch add (same kind for all) — the multi-entry counterpart to ref_id, mirroring update_room's room_ids. Entries land in the order given. Per-target outcome is reported: already-referenced targets are skipped as no-ops and one bad ID doesn't abort the rest. Mutually exclusive with ref_id, and not for prose."),
-			"prose":          prop("string", "Markdown content (add with kind=prose, or update) — also the task label (add with kind=task)."),
-			"prose_append":   prop("string", "update only: text added to the end of the entry's existing label after one space, so a long task grows without resending it. Mutually exclusive with prose."),
-			"after_entry_id": prop("string", "Position control for add and move: the entry to land after (a full ID or a unique prefix). Omit on add to append; empty on move means the top."),
-			"due":            prop("string", "Task only (add kind=task, or update): due date YYYY-MM-DD. Open or doing tasks past it render OVERDUE; read_notebook(overdue=true) lists them. On update an empty string clears it."),
-			"owner":          prop("string", "Task only (add kind=task, or update): who owns it, free text such as an agent name. Filter with read_notebook(owner=...). Empty string clears it on update. Also names who acts for claim, renew, release (default: your client name). It is a name, not authentication: anyone can pass any name."),
-			"lease_seconds":  intRange("claim/renew only: lease length in seconds (default 900, 1 to 86400). The hub's clock decides expiry. A lease is a promise to the hub, not a lock on the work: when it lapses anyone can claim the task, and read_notebook shows it as STALE.", 1, 86400),
-			"repo":           prop("string", "Task only (add kind=task, or update): the repo the task concerns, e.g. owner/name. Empty string clears it on update."),
-			"room":           prop("string", "Task only (add kind=task, or update): id of the room the task belongs to. When that room resolves or is archived the reply lists tasks still open for it. Empty string clears it on update."),
+			"confirm":        prop("string", "For delete/purge: the notebook_id or its current entry count"),
+			"notebook_id":    prop("string", "Notebook ID, e.g. 'release-notes-v1' (create, add, delete, restore, purge). add with kind=task defaults to 'current-work'"),
+			"project":        prop("string", "For create: omit for a GLOBAL notebook (cross-project; can ref any room; listed in every project's timeline footer and /notebook view)"),
+			"title":          prop("string", "For create: human-readable title"),
+			"entry_id":       prop("string", "Target entry for update, start, check, uncheck, claim, renew, release, move, remove: full ID or unique prefix from the *(entry #...)* markers"),
+			"entry_ids":      arrayProp("For start/check/uncheck: several tasks instead of entry_id. Each is processed independently (an unknown ID or a task leased to someone else fails alone); the reply has one line per ID plus a count"),
+			"kind":           enumProp("string", "For add. ref_id implies ref and prose implies prose. room_ref: ref_id=<room_id>. query_ref: ref_id=<room_id>:<message_type> (latest of that type, resolved live). task: prose=<label>", []string{"ref", "room_ref", "query_ref", "prose", "task"}),
+			"ref_id":         prop("string", "Target: message ID or unique prefix (ref), room ID (room_ref), or 'room_id:message_type' (query_ref). Must exist on this node. Re-adding a target already in the notebook is a no-op that returns the existing entry"),
+			"room_id":        prop("string", "Alias for ref_id"),
+			"ref_ids":        arrayProp("Comma-separated targets for a batch add of one kind, in the order given; already-referenced targets are skipped and one bad ID does not abort the rest. Exclusive with ref_id; not for prose"),
+			"prose":          prop("string", "Markdown (add kind=prose, update) or the task label (add kind=task)"),
+			"prose_append":   prop("string", "For update: text appended to the entry's label after one space. Exclusive with prose"),
+			"after_entry_id": prop("string", "For add/move: entry to land after (full ID or unique prefix). Omit on add to append; empty on move = top"),
+			"due":            prop("string", "For tasks (add kind=task, update): due date YYYY-MM-DD. Open/doing tasks past it render OVERDUE (read_notebook(overdue=true)). Empty string clears it on update"),
+			"owner":          prop("string", "For tasks (add kind=task, update): free-text owner such as an agent name; filter with read_notebook(owner=...); empty string clears it on update. For claim/renew/release it names who acts (default: your client name). A name, not authentication"),
+			"lease_seconds":  intRange("For claim/renew: lease length in seconds (default 900). The hub's clock decides expiry; exactly one concurrent claim wins. A lease is a promise, not a lock: when it lapses anyone can claim the task, and read_notebook shows it STALE; nothing renews by itself", 1, 86400),
+			"repo":           prop("string", "For tasks (add kind=task, update): repo, e.g. owner/name. Empty string clears it on update"),
+			"room":           prop("string", "For tasks (add kind=task, update): room ID; when that room resolves or is archived the reply lists its tasks still open. Empty string clears it on update"),
 		}),
 	}, plainTool(r.handleEditNotebook))
 
@@ -632,25 +609,19 @@ func (r *Registry) RegisterTools() {
 	}, plainTool(r.handleLoadResources))
 
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
-		Name:  "get_digest",
-		Title: "Get digest",
-		Description: "Get a project activity and knowledge health digest as JSON: {summary, rooms}. The summary header tallies total / with_unread / stale / needs_synthesis / stale_pin / incoherent so you can triage at scale (\"35 stale, skip the graveyard\") without scanning every entry. Each rooms[] entry has room_id, new_messages, latest_message_id, latest_excerpt, tags, decision_count, synthesis_count, posted_from (distinct working trees/clients that posted in the window; omitted when brief). " +
-			"Rooms flagged by check_room_health (stale, needs-synthesis, incoherent) are included. Call second at session start (after get_mentions) to see what changed and what needs attention. " +
-			"Machine-readable — parse rooms[].room_id and rooms[].latest_message_id directly for delta reads. " +
-			"On a project with hundreds of rooms, an oversized-result error means retry with limit=N (or brief=true) — nothing else bounds rooms[] count, and exclude_stale filters by state, not count. unread_only is capped at 30 rooms by default (most unread first); limit=all lifts it. summary.truncated reports how many rooms limit omitted. " +
-			"Set unread_only=true (with agent=<your-name>) to show only rooms with messages newer than your stored cursor — ideal for returning sessions after using mark_read. " +
-			"Set exclude_stale=true to drop the inactive-room graveyard (rooms flagged `stale` with no new activity) from rooms[]; the summary still reports how many were hidden. " +
-			"When a project filter matches no rooms, the response adds a top-level `hint` explaining the filter is exact-match and pointing at list_rooms(search=…).",
+		Name:        "get_digest",
+		Title:       "Get digest",
+		Description: "Project activity and knowledge-health digest as JSON {summary, rooms[]}. summary tallies total / with_unread / stale / needs_synthesis / stale_pin / incoherent for triage; summary.truncated counts rooms omitted by limit. Each rooms[] entry has room_id, new_messages, latest_message_id (use for delta reads), latest_excerpt, tags, decision_count, synthesis_count, posted_from. Rooms flagged by check_room_health are included. unread_only=true with agent=<your-name> shows only rooms past your read cursor, most unread first, capped at 30 (limit=all lifts it). brief=true is the cheap form. On a large project pass limit=N or brief=true; exclude_stale filters by state, not count. A project filter that matches no rooms adds a top-level hint (the match is exact; try list_rooms(search=...)).",
 		Annotations: readOnlyAnnotations(),
 		InputSchema: schema(nil, map[string]map[string]any{
-			"project":       prop("string", "Filter to rooms in this project (optional — omit for all projects). Exact field match, not keyword search: a room created without its project set won't match. If you get zero rooms, the response carries a hint pointing at list_rooms(search=…)."),
-			"since":         prop("string", "ISO timestamp (e.g. 2026-03-31T12:00:00). Defaults to 24 hours ago if omitted. Ignored when unread_only=true."),
-			"unread_only":   prop("boolean", "Set to 'true' to return only rooms with messages newer than your stored cursor. Requires agent param (or uses 'default'). Use after mark_read to see only what changed since your last session."),
+			"project":       prop("string", "Rooms in this project (omit for all). Exact match, not keyword search; zero matches returns a hint"),
+			"since":         prop("string", "ISO timestamp (e.g. 2026-03-31T12:00:00); default 24 hours ago. Ignored when unread_only=true"),
+			"unread_only":   prop("boolean", "true for only rooms with messages newer than your stored cursor (uses agent). Use after mark_read"),
 			"agent":         prop("string", "Your agent name, used to look up stored read cursors. Only relevant when unread_only=true. Defaults to 'default'."),
 			"cluster_wide":  prop("boolean", "'true' fetches the digest from all cluster nodes. Default: cluster-wide when peers are connected, except unread_only (node-local cursors) (COUNCIL_CLUSTER_READS=local turns that off); 'false' forces this node only."),
 			"limit":         prop("string", "Cap rooms[] at N (positive integer), most-unread first under unread_only, most-recent first otherwise. 'all' lifts the default unread_only cap of 30. The summary still counts every room and reports summary.truncated."),
-			"brief":         prop("boolean", "Set to 'true' for one compact entry per room (room_id, new_messages, latest_message_id) with no excerpt or tags — the cheap session-start form. Fetch detail with get_messages(room_id, after_id=...)."),
-			"exclude_stale": prop("boolean", "Set to 'true' to omit the inactive-room graveyard (rooms flagged `stale` with no new messages) from rooms[]. The summary header still counts them (and reports hidden_stale). Drift flags on live rooms (stale-pin, stale-plan) are never hidden."),
+			"brief":         prop("boolean", "true for one compact row per room: room_id, new_messages, latest_message_id and a 60-character topic; no excerpt, tags or posted_from. Fetch detail with get_messages(room_id, after_id=...)"),
+			"exclude_stale": prop("boolean", "true to omit inactive stale rooms from rooms[]; the summary still counts them (hidden_stale). stale-pin and stale-plan flags on live rooms stay"),
 		}),
 	}, plainTool(r.handleGetDigest))
 
