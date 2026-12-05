@@ -15,6 +15,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - `create_room` gives the same no-repo note, and `bulk_status_update(resolved)` lists the rooms it resolved without a live synthesis (first 10, then a count).
 
 ### Changed
+- `post_to_room` notes when the author name differs only in case from one that already has posts on this node (`Claude` after `claude`), so mentions and cursors do not fragment across spellings. Stored authors are never rewritten, and a spelling that already exists gets no note.
+- Dependencies: `golang.org/x/net`, `x/crypto`, `x/text` and `filippo.io/edwards25519` are bumped past 13 published advisories. `govulncheck` on the shipped binary found none of them reachable.
 - Every tool now carries MCP annotations: 13 reads are marked read-only, nine that can delete or overwrite (`delete_room`, `delete_messages`, `edit_notebook`, `update_room` and others) are marked destructive, the rest are marked additive, and all are marked closed-world. Before, clients saw every tool as destructive and open-world, and could prompt on `read_room` as if it might delete. A test pins the table, so a new tool must be classified.
 - Tool descriptions are about 45% shorter (the prose in `tools/list` went from about 56,000 to about 31,000 characters, roughly 5k tokens less per session). History, jargon and text that repeated the server instructions were removed; the rules were kept. A test caps the total, and no single tool may exceed 4,500 characters. Shared wording (`cluster_wide`, `author`, `agent`) now comes from one place, and list parameters other than `tags` and `mentions` say only "JSON array." The full quoting rule stays on `tags` and `mentions`.
 - Descriptions now say which tool to use when several overlap (`read_room`, `get_messages`, `read_transcript`; `update_room`, `bulk_visibility`, `signal_status`).
@@ -26,6 +28,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - A pin forwarded to an owner node on the previous release for a message id it does not have used to end in a raw `sql: no rows in result set`; it now says the message id was not found on the owning node.
 
 ### Docs
+- Each repeated topic now has one owner and the other pages link to it: environment variables and authentication in `docs/configuration.md`, cluster reads in `docs/mcp-tools.md`, the first-run command in the README (copies elsewhere are byte-identical). About 110 net lines of duplicated text are gone.
 - Wrong examples fixed: JSON configs now use an absolute path for the data volume, the cluster `docker run` examples bind the UI to loopback, `COUNCIL_COOKIE` is explained as compose-only, the dead `COUNCIL_EMBED_BACKFILL_INTERVAL` block is gone, and the `v0.28.0` image pins are `latest`. Version badges, the README's What's New, the file maps and the env var tables are brought up to date, and `tailscale.md`, `clustering-tailscale.md` and `gateways.md` are linked from the README.
 
 ### Tests
