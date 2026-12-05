@@ -756,3 +756,46 @@ func TestGetOrCreateRoomNoRepoNoteForExistingRoom(t *testing.T) {
 		t.Errorf("expected existing room without note, got: %s", text)
 	}
 }
+
+// ========== create_room: repo-less creation note ==========
+
+func TestCreateRoomNotesMissingRepo(t *testing.T) {
+	reg := setupHandlerTest(t)
+
+	res, _, err := reg.handleCreateRoom(context.Background(), nil, CreateRoomInput{ID: "cr-norepo", Topic: "t"})
+	if err != nil {
+		t.Fatalf("handleCreateRoom error: %v", err)
+	}
+	text := resultText(res)
+	if !strings.Contains(text, "created") || !strings.Contains(text, noRepoNote) || !strings.Contains(text, `update_room(repo="owner/name")`) {
+		t.Errorf("expected creation with no-repo note, got: %s", text)
+	}
+}
+
+func TestCreateRoomNoRepoNoteWhenRepoSet(t *testing.T) {
+	reg := setupHandlerTest(t)
+
+	res, _, err := reg.handleCreateRoom(context.Background(), nil, CreateRoomInput{ID: "cr-repo", Topic: "t", Repo: "owner/name"})
+	if err != nil {
+		t.Fatalf("handleCreateRoom error: %v", err)
+	}
+	if text := resultText(res); strings.Contains(text, noRepoNote) {
+		t.Errorf("unexpected no-repo note with repo set: %s", text)
+	}
+}
+
+func TestCreateRoomNoRepoNoteForExistingRoom(t *testing.T) {
+	reg := setupHandlerTest(t)
+	args := CreateRoomInput{ID: "cr-again", Topic: "t"}
+	if _, _, err := reg.handleCreateRoom(context.Background(), nil, args); err != nil {
+		t.Fatalf("first call error: %v", err)
+	}
+
+	res, _, err := reg.handleCreateRoom(context.Background(), nil, args)
+	if err != nil {
+		t.Fatalf("second call error: %v", err)
+	}
+	if text := resultText(res); !strings.Contains(text, "already exists") || strings.Contains(text, noRepoNote) {
+		t.Errorf("expected clash message without note, got: %s", text)
+	}
+}

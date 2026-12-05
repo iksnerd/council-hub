@@ -113,3 +113,54 @@ func TestArchiveRoomPeerOwnedWritesNothing(t *testing.T) {
 		t.Errorf("no archive may be written locally: %v", archives)
 	}
 }
+
+func TestPinMessageOldPeerRawDatabaseErrorIsReadable(t *testing.T) {
+	caller, _ := peerPair(t, true)
+	// An old peer answers a pin for an id it does not store with the raw error.
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/internal/cluster/locate_room", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"nodes":["council_hub@127.0.0.1"]}`))
+	})
+	mux.HandleFunc(internalPinPath, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"error":"sql: no rows in result set"}`))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	u, _ := url.Parse(srv.URL)
+	caller.PhoenixURL = srv.URL
+	caller.HTTPClient = srv.Client()
+	caller.PeerMCPPort = u.Port()
+
+	res, _, _ := caller.handlePinMessage(context.Background(), nil, PinMessageInput{RoomID: "far", MessageID: "deadbeef"})
+	text := resultText(res)
+	if strings.Contains(text, "sql:") || strings.Contains(text, "no rows") {
+		t.Errorf("raw database error leaked: %s", text)
+	}
+	for _, want := range []string{"the pin could not be forwarded (nothing was changed)", "council_hub@127.0.0.1", "message id was not found on the owning node"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("want %q in %s", want, text)
+		}
+	}
+}
+
+func TestPinMessageOtherPeerErrorsKeepTheirText(t *testing.T) {
+	caller, _ := peerPair(t, true)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/internal/cluster/locate_room", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"nodes":["council_hub@127.0.0.1"]}`))
+	})
+	mux.HandleFunc(internalPinPath, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"error":"disk is full"}`))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	u, _ := url.Parse(srv.URL)
+	caller.PhoenixURL = srv.URL
+	caller.HTTPClient = srv.Client()
+	caller.PeerMCPPort = u.Port()
+
+	res, _, _ := caller.handlePinMessage(context.Background(), nil, PinMessageInput{RoomID: "far", MessageID: "deadbeef"})
+	if text := resultText(res); !strings.Contains(text, "disk is full") {
+		t.Errorf("other peer errors keep their text: %s", text)
+	}
+}

@@ -304,7 +304,7 @@ func (s *Server) lintNeedsSynthesis() []string {
 		SELECT id, tags FROM rooms
 		WHERE status IN ('active', 'resolved')
 		  AND created_at < datetime('now', '-1 day')
-		  AND NOT EXISTS (SELECT 1 FROM messages WHERE room_id = rooms.id AND message_type = 'synthesis')
+		  AND NOT EXISTS (SELECT 1 FROM messages WHERE room_id = rooms.id AND message_type = 'synthesis' AND ` + liveClause("") + `)
 		  AND (
 		    (SELECT COUNT(*) FROM messages WHERE room_id = rooms.id AND message_type = 'decision') >= ?
 		    OR

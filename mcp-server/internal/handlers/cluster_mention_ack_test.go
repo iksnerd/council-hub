@@ -258,3 +258,70 @@ func TestClusterAckPeerWithoutAckRouteIsReportedNotFatal(t *testing.T) {
 		}
 	}
 }
+
+func postAck(t *testing.T, reg *Registry, secret, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, internalAckMentionsPath, strings.NewReader(body))
+	if secret != "" {
+		req.Header.Set(clusterSecretHeader, secret)
+	}
+	rec := httptest.NewRecorder()
+	reg.InternalAckMentionsHandler().ServeHTTP(rec, req)
+	return rec
+}
+
+func TestInternalAckMentionsRejectsWrongOrEmptySecret(t *testing.T) {
+	_, peer := mentionPeerPair(t)
+	id := postPing(t, peer, "peer-room", "ping", "claude")
+	body := fmt.Sprintf(`{"author":"claude","ids":[%q]}`, id)
+
+	for _, secret := range []string{"wrong", ""} {
+		if rec := postAck(t, peer, secret, body); rec.Code != http.StatusForbidden {
+			t.Errorf("secret %q: want 403, got %d", secret, rec.Code)
+		}
+	}
+	if got, _ := peer.Server.GetMentionCursor("claude"); got != "" {
+		t.Errorf("a rejected ack must not move the cursor, got %q", got)
+	}
+}
+
+func TestInternalAckMentionsUnknownIDsChangeNothing(t *testing.T) {
+	_, peer := mentionPeerPair(t)
+	rec := postAck(t, peer, "s3", `{"author":"claude","ids":["0190aaaa-0000-7000-8000-00000000dead"]}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("want 200, got %d", rec.Code)
+	}
+	var out internalAckMentionsResponse
+	if err := json.NewDecoder(rec.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Error != "" {
+		t.Errorf("ids this node does not store are not an error, got %q", out.Error)
+	}
+	if got, _ := peer.Server.GetMentionCursor("claude"); got != "" {
+		t.Errorf("unknown ids must not move the cursor, got %q", got)
+	}
+}
+
+func TestInternalAckMentionsAcksOnlyKnownIDs(t *testing.T) {
+	_, peer := mentionPeerPair(t)
+	first := postPing(t, peer, "peer-room", "first", "claude")
+	postPing(t, peer, "peer-room", "second", "claude")
+	unknown := "ffffffff-ffff-7fff-bfff-ffffffffffff"
+
+	rec := postAck(t, peer, "s3", fmt.Sprintf(`{"author":"claude","ids":[%q,%q]}`, first, unknown))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("want 200, got %d", rec.Code)
+	}
+	if got, _ := peer.Server.GetMentionCursor("claude"); got != first {
+		t.Errorf("cursor = %q, want the known id %q and not the larger unknown one", got, first)
+	}
+	cursor, _ := peer.Server.GetMentionCursor("claude")
+	msgs, _, err := peer.Server.GetMentionsAfter("claude", "", cursor, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(msgs) != 1 || msgs[0].Content != "second" {
+		t.Errorf("only the un-acked mention should remain, got %+v", msgs)
+	}
+}

@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -74,6 +75,10 @@ func (r *Registry) proxyPinMessage(owner, roomID, messageID, force, author strin
 	var out internalPinResponse
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		return internalPinResponse{}, fmt.Errorf("decode owner response: %w", err)
+	}
+	if strings.Contains(out.Error, sql.ErrNoRows.Error()) {
+		// A peer on the previous release returns the raw lookup error.
+		return internalPinResponse{}, fmt.Errorf("owner node %s: that message id was not found on the owning node", owner)
 	}
 	if out.Error != "" {
 		return internalPinResponse{}, fmt.Errorf("owner node %s: %s", owner, out.Error)

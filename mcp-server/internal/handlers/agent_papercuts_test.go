@@ -76,13 +76,16 @@ func TestClampedLimitIsReported(t *testing.T) {
 	}
 }
 
-func TestArrayPropFoldsFormsNoteIntoTrailingParenthetical(t *testing.T) {
-	got := arrayProp("Comma-separated labels (set on create)")["description"]
-	want := "Comma-separated labels (set on create; JSON array of strings or ONE comma-separated string; quote either.)"
-	if got != want {
-		t.Errorf("got %q, want %q", got, want)
+func TestArrayPropDescriptionJoinsAcceptedForms(t *testing.T) {
+	const forms = "JSON array of strings or ONE comma-separated string; quote either."
+	cases := map[string]string{
+		"Comma-separated tags (e.g. 'a,b')": "Comma-separated tags (e.g. 'a,b'). " + forms,
+		"Comma-separated tags.":             "Comma-separated tags. " + forms,
+		"Comma-separated tags":              "Comma-separated tags. " + forms,
 	}
-	if got := arrayProp("Room IDs")["description"]; got != "Room IDs (JSON array of strings or ONE comma-separated string; quote either.)" {
-		t.Errorf("plain description changed: %q", got)
+	for desc, want := range cases {
+		if got, _ := arrayProp(desc)["description"].(string); got != want {
+			t.Errorf("arrayProp(%q) description = %q, want %q", desc, got, want)
+		}
 	}
 }

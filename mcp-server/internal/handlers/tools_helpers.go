@@ -394,12 +394,7 @@ func intRange(desc string, min, max int) map[string]any {
 // a JSON-array string are still accepted; see installLegacyCoercion.
 func arrayProp(desc string) map[string]any {
 	const forms = "JSON array of strings or ONE comma-separated string; quote either."
-	// Fold the note into a description that already ends in a parenthetical.
-	if body, ok := strings.CutSuffix(desc, ")"); ok {
-		desc = body + "; " + forms + ")"
-	} else {
-		desc += " (" + forms + ")"
-	}
+	desc = strings.TrimSuffix(desc, ".") + ". " + forms
 	return map[string]any{
 		"type":        "array",
 		"items":       map[string]any{"type": "string"},

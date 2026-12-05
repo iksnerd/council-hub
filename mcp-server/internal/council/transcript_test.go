@@ -245,6 +245,48 @@ func TestLintNeedsSynthesisSkipsWhenSynthesisExists(t *testing.T) {
 	}
 }
 
+func TestLintNeedsSynthesisIgnoresDeadSyntheses(t *testing.T) {
+	cs := setupTestServer(t)
+	cases := []struct {
+		room     string
+		kill     func(id string)
+		wantFlag bool
+	}{
+		{"lint-retracted-synth", func(id string) {
+			if _, err := cs.RetractMessages([]string{id}, "Claude"); err != nil {
+				t.Fatalf("RetractMessages: %v", err)
+			}
+		}, true},
+		{"lint-revised-synth", func(id string) {
+			if _, err := cs.UpdateMessage(id, "no longer a synthesis", "message"); err != nil {
+				t.Fatalf("UpdateMessage: %v", err)
+			}
+		}, true},
+		{"lint-live-synth", func(string) {}, false},
+	}
+	for _, tc := range cases {
+		mustCreateRoom(t, cs, tc.room)
+		mustPostTyped(t, cs, tc.room, "Claude", "Decision 1", "decision")
+		mustPostTyped(t, cs, tc.room, "Claude", "Decision 2", "decision")
+		mustPostTyped(t, cs, tc.room, "Claude", "Decision 3", "decision")
+		id, err := cs.PostMessage(tc.room, "Claude", "Compiled article", "synthesis", "")
+		if err != nil {
+			t.Fatalf("PostMessage: %v", err)
+		}
+		tc.kill(id)
+		_, _ = cs.DB.Exec(`UPDATE rooms SET created_at = datetime('now', '-2 days') WHERE id = ?`, tc.room)
+	}
+
+	cs.lintNeedsSynthesis()
+
+	for _, tc := range cases {
+		room, _ := cs.GetRoom(tc.room)
+		if got := hasTag(room.Tags, "needs-synthesis"); got != tc.wantFlag {
+			t.Errorf("%s: needs-synthesis flagged = %v, want %v (tags %q)", tc.room, got, tc.wantFlag, room.Tags)
+		}
+	}
+}
+
 func TestLintNeedsSynthesisIdempotent(t *testing.T) {
 	cs := setupTestServer(t)
 	mustCreateRoom(t, cs, "lint-idem")

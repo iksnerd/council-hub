@@ -223,6 +223,9 @@ func (r *Registry) createRoom(ctx context.Context, req *mcp.CallToolRequest, arg
 	fmt.Fprintf(&b, "Room '%s' created.\n", args.ID)
 	writeCreateRoomInfoLines(&b, args)
 	b.WriteString(r.danglingRelatedWarning(args.RelatedRooms))
+	if args.Repo == "" {
+		b.WriteString(noRepoNoteText)
+	}
 
 	// Advisory duplicate check — never blocks creation.
 	r.appendSimilarRooms(&b, args.ID, args.Topic, args.Project, args.Tags)
@@ -232,6 +235,10 @@ func (r *Registry) createRoom(ctx context.Context, req *mcp.CallToolRequest, arg
 
 	return msg(b.String())
 }
+
+// noRepoNoteText is appended when a room is created without a repo, so the caller
+// learns {sha:...} refs will not link until one is set.
+const noRepoNoteText = "\nNote: no repo is set on this room, so {sha:...} refs will not link to commits. Set one with update_room(repo=\"owner/name\").\n"
 
 // roomNotFoundMessage is the post_to_room miss: the closest room ids on this
 // node, then how to create the room (get_or_create_room) or look for it. When
@@ -516,7 +523,7 @@ func (r *Registry) getOrCreateRoom(ctx context.Context, req *mcp.CallToolRequest
 		r.appendSimilarRooms(&b, args.ID, args.Topic, args.Project, args.Tags)
 		b.WriteString(r.repoProjectHint(args.Repo, room.ID, room.Project))
 		if room.Repo == "" {
-			b.WriteString("\nNote: no repo is set on this room, so {sha:...} refs will not link to commits. Set one with update_room(repo=\"owner/name\").\n")
+			b.WriteString(noRepoNoteText)
 		}
 		// This call only reached "create" because a node-local lookup cannot
 		// see a peer's rooms — which is how a project ends up with the same

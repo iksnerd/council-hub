@@ -416,3 +416,59 @@ func TestHandleGetOrCreateRoomLastNInvalidString(t *testing.T) {
 		t.Error("expected successful result with defaulted last_n")
 	}
 }
+
+// ========== bulk_status_update: resolved without a synthesis ==========
+
+func TestBulkStatusUpdateResolvedNotesRoomsWithoutSynthesis(t *testing.T) {
+	reg := setupHandlerTest(t)
+	mustCreateRoom(t, reg.Server, "bs-bare")
+	mustCreateRoom(t, reg.Server, "bs-done")
+	_, _ = reg.Server.PostMessage("bs-done", "claude", "article", "synthesis", "")
+
+	res, _, _ := reg.handleBulkStatusUpdate(context.Background(), nil, BulkStatusInput{
+		RoomIDs: "bs-bare,bs-done,bs-missing", Status: "resolved",
+	})
+	text := resultText(res)
+
+	if !strings.Contains(text, "Note: resolved without a synthesis: bs-bare. Post one (and pin it) per room so the next session can pick up the thread.") {
+		t.Errorf("expected synthesis note naming only bs-bare, got: %s", text)
+	}
+	if strings.Contains(text, "synthesis: bs-bare, bs-done") || strings.Contains(text, "bs-missing.") {
+		t.Errorf("note must list only changed rooms without a synthesis, got: %s", text)
+	}
+}
+
+func TestBulkStatusUpdateNoSynthesisNoteForOtherStatusOrAllSynthesised(t *testing.T) {
+	reg := setupHandlerTest(t)
+	mustCreateRoom(t, reg.Server, "bs-p")
+	mustCreateRoom(t, reg.Server, "bs-s")
+	_, _ = reg.Server.PostMessage("bs-s", "claude", "article", "synthesis", "")
+
+	res, _, _ := reg.handleBulkStatusUpdate(context.Background(), nil, BulkStatusInput{RoomIDs: "bs-p", Status: "paused"})
+	if text := resultText(res); strings.Contains(text, "without a synthesis") {
+		t.Errorf("paused must not carry the note, got: %s", text)
+	}
+	res, _, _ = reg.handleBulkStatusUpdate(context.Background(), nil, BulkStatusInput{RoomIDs: "bs-s", Status: "resolved"})
+	if text := resultText(res); strings.Contains(text, "without a synthesis") {
+		t.Errorf("synthesised room must not be listed, got: %s", text)
+	}
+}
+
+func TestBulkStatusUpdateSynthesisNoteCapsListedRooms(t *testing.T) {
+	reg := setupHandlerTest(t)
+	var ids []string
+	for i := 0; i < 12; i++ {
+		id := fmt.Sprintf("bs-cap-%02d", i)
+		mustCreateRoom(t, reg.Server, id)
+		ids = append(ids, id)
+	}
+
+	res, _, _ := reg.handleBulkStatusUpdate(context.Background(), nil, BulkStatusInput{
+		RoomIDs: strings.Join(ids, ","), Status: "resolved",
+	})
+	text := resultText(res)
+
+	if !strings.Contains(text, "bs-cap-09, +2 more.") || strings.Contains(text, "bs-cap-10,") {
+		t.Errorf("expected 10 ids then '+2 more', got: %s", text)
+	}
+}

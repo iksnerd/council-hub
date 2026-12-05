@@ -216,6 +216,14 @@ func (r *Registry) handleBulkStatusUpdate(ctx context.Context, req *mcp.CallTool
 		}
 		fmt.Fprintf(&b, "Auto-archived %d room(s) inactive for \u2265%d day(s): %s\n", len(archived), autoArchiveDays, strings.Join(archived, ", "))
 	}
+	if args.Status == "resolved" {
+		if note := r.noSynthesisNote(updated, archived); note != "" {
+			if b.Len() > 0 {
+				b.WriteString("\n")
+			}
+			b.WriteString(note)
+		}
+	}
 	if len(notFound) > 0 {
 		if b.Len() > 0 {
 			b.WriteString("\n")
@@ -243,6 +251,41 @@ func (r *Registry) handleBulkStatusUpdate(ctx context.Context, req *mcp.CallTool
 
 	r.Server.Logger.Info("Bulk status update", "status", args.Status, "updated", len(updated), "archived", len(archived), "not_found", len(notFound))
 	return msg(b.String())
+}
+
+// maxListedNoSynthesisRooms bounds how many room ids the bulk note names.
+const maxListedNoSynthesisRooms = 10
+
+// noSynthesisNote names the resolved rooms that have no live synthesis, the
+// bulk counterpart of the signal_status note. Archived rooms are skipped: they
+// were deleted after their transcript was saved.
+func (r *Registry) noSynthesisNote(resolved, archived []string) string {
+	archivedSet := make(map[string]bool, len(archived))
+	for _, id := range archived {
+		archivedSet[id] = true
+	}
+	var bare []string
+	for _, id := range resolved {
+		if archivedSet[id] {
+			continue
+		}
+		hasSynthesis, err := r.Server.RoomHasLiveSynthesis(id)
+		if err != nil {
+			r.Server.Logger.Warn("Synthesis check failed", "room_id", id, "error", err)
+			continue
+		}
+		if !hasSynthesis {
+			bare = append(bare, id)
+		}
+	}
+	if len(bare) == 0 {
+		return ""
+	}
+	listed := strings.Join(bare[:min(len(bare), maxListedNoSynthesisRooms)], ", ")
+	if extra := len(bare) - maxListedNoSynthesisRooms; extra > 0 {
+		listed += fmt.Sprintf(", +%d more", extra)
+	}
+	return fmt.Sprintf("Note: resolved without a synthesis: %s. Post one (and pin it) per room so the next session can pick up the thread.\n", listed)
 }
 
 func (r *Registry) handleBulkVisibility(ctx context.Context, req *mcp.CallToolRequest, args BulkVisibilityInput) (*mcp.CallToolResult, ToolOutput, error) {

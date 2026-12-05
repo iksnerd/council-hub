@@ -12,6 +12,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - `post_to_room` notes each mentioned name that this node has never seen (no `get_mentions` call, no cursor, no post under that name, compared without case). Mentions to names that never poll are dead letters; in the live ledger only 2 agents ever acked one. The post itself is unchanged.
 - `signal_status(resolved)` notes when the room has no live synthesis (a head, not retracted). The status change still goes through. 26 of 335 resolved rooms in the live ledger had none.
 - `get_or_create_room` notes, when it creates a room with no `repo`, that `{sha:...}` refs will not link to commits and how to set one. 32% of rooms had no repo.
+- `create_room` gives the same no-repo note, and `bulk_status_update(resolved)` lists the rooms it resolved without a live synthesis (first 10, then a count).
+
+### Changed
+- The Knowledge Linter's `needs-synthesis` flag now ignores a synthesis that was retracted or revised away, the same notion of live the new resolve note uses. A room whose only synthesis was retracted gets flagged.
+- A list parameter's description now reads "... . JSON array of strings or ONE comma-separated string; quote either." instead of folding that into a second set of parentheses.
+
+### Fixed
+- A pin forwarded to an owner node on the previous release for a message id it does not have used to end in a raw `sql: no rows in result set`; it now says the message id was not found on the owning node.
+
+### Tests
+- `POST /api/internal/ack_mentions` has handler-level tests for a wrong or empty secret (403, nothing changed), unknown ids (nothing changed) and mixed ids (only stored ones acked).
 
 ## [0.70.2] - 2026-12-05
 
