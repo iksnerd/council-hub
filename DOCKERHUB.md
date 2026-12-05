@@ -61,7 +61,7 @@ This connects to the running HTTP container — no per-session containers, no st
 
 If you can't run a persistent container, stdio mode spawns one per session:
 
-JSON configs are not shell-expanded, so the `-v` path must be absolute (replace `/home/you` with your home directory).
+JSON configs are not shell-expanded, so the `-v` path must be absolute (replace `/path/to` with your home directory).
 
 ```json
 {
