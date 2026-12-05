@@ -17,6 +17,7 @@ func TestServerInstructionsContent(t *testing.T) {
 		"docs/agent-inbox.md",
 		"Private rooms (visibility=private) are node-local",
 		"cluster_wide=false",
+		"Quote list params (tags, mentions) in JSON",
 	} {
 		if !strings.Contains(serverInstructions, want) {
 			t.Errorf("instructions missing %q", want)

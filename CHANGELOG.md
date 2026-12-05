@@ -10,6 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Fixed
 - The server instructions in 0.70.1 glued two conventions onto one line (a missing newline) and still let the cluster-read note run past the 2048-byte cap a gateway applies. The notebook, digest and meta-feedback lines were shortened, with no change to what they ask, and the cluster-read note now ends inside the cap. Two tests cover it: one checks each key line ends before byte 2000, one checks one convention per line.
+- The instructions now say how to quote list parameters (`tags`, `mentions`): a bare word is not valid JSON and the client rejects the call before the hub sees it, with an error that does not name the field.
 
 ## [0.70.1] - 2026-12-05
 
