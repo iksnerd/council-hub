@@ -500,3 +500,30 @@ func TestHandlePostToRoomNotesUnknownMentionTarget(t *testing.T) {
 		t.Errorf("unexpected note for known name: %s", text)
 	}
 }
+
+func TestHandlePostToRoomAuthorCaseNote(t *testing.T) {
+	reg := setupHandlerTest(t)
+	mustCreateRoom(t, reg.Server, "h-case")
+	post := func(author string) string {
+		t.Helper()
+		res, _, err := reg.handlePostToRoom(context.Background(), nil, PostToRoomInput{
+			RoomID: "h-case", Author: author, Message: "hi", MessageType: "thought",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resultText(res)
+	}
+	const note = `Note: author "Casey-Agent" differs only in case from "casey-agent" (2 earlier posts); pick one spelling so mentions and cursors stay together.`
+
+	if text := post("brand-new"); strings.Contains(text, "differs only in case") {
+		t.Errorf("new name got a note: %s", text)
+	}
+	post("casey-agent")
+	if text := post("casey-agent"); strings.Contains(text, "differs only in case") {
+		t.Errorf("exact existing spelling got a note: %s", text)
+	}
+	if text := post("Casey-Agent"); !strings.Contains(text, note) {
+		t.Errorf("want note %q in: %s", note, text)
+	}
+}

@@ -125,3 +125,42 @@ func TestUnknownMentionTargets(t *testing.T) {
 		}
 	}
 }
+
+func TestCaseVariantAuthor(t *testing.T) {
+	s := setupTestServer(t)
+	s.CreateRoom("cv-room", "", "", "", "", "", "")
+	post := func(author string, n int) {
+		for i := 0; i < n; i++ {
+			if _, err := s.PostMessage("cv-room", author, "hi", "thought", ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	post("claude", 3)
+	post("Claude", 1)
+	post("amp", 2)
+	post("system", 1)
+
+	tests := []struct {
+		name, author, want string
+		wantPosts          int
+	}{
+		{"no match", "ghost", "", 0},
+		{"exact spelling exists", "claude", "", 0},
+		{"other variant also exists, exact given", "Claude", "", 0},
+		{"case variant", "Amp", "amp", 2},
+		{"whitespace", "  AMP ", "amp", 2},
+		{"most posts wins", "CLAUDE", "claude", 3},
+		{"empty", "  ", "", 0},
+		{"system", "System", "", 0},
+	}
+	for _, tc := range tests {
+		got, posts, err := s.CaseVariantAuthor(tc.author)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if got != tc.want || posts != tc.wantPosts {
+			t.Errorf("%s: got (%q, %d), want (%q, %d)", tc.name, got, posts, tc.want, tc.wantPosts)
+		}
+	}
+}

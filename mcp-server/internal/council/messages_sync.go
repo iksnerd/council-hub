@@ -160,6 +160,40 @@ func (s *Server) UnknownMentionTargets(names []string) ([]string, error) {
 	return unknown, nil
 }
 
+// CaseVariantAuthor returns the spelling with the most messages on this node that
+// differs from author only in case (after trimming), and its message count. It
+// returns "" when author is empty or "system", when author's exact spelling
+// already has messages (the poster uses a known spelling), or when no variant
+// exists.
+func (s *Server) CaseVariantAuthor(author string) (existing string, posts int, err error) {
+	author = strings.TrimSpace(author)
+	if author == "" || strings.EqualFold(author, "system") {
+		return "", 0, nil
+	}
+	rows, err := s.DB.Query(`SELECT author, COUNT(*) FROM messages WHERE LOWER(author) = LOWER(?) GROUP BY author ORDER BY COUNT(*) DESC`, author)
+	if err != nil {
+		return "", 0, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var name string
+		var count int
+		if err := rows.Scan(&name, &count); err != nil {
+			return "", 0, err
+		}
+		if name == author {
+			return "", 0, nil
+		}
+		if existing == "" {
+			existing, posts = name, count
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return "", 0, err
+	}
+	return existing, posts, nil
+}
+
 // GetMentionsAfter returns the OLDEST limit mentions with id > afterID, oldest
 // first, and how many further newer mentions remain beyond them. Taking the
 // oldest (not the newest) lets a caller advance the cursor to the last id

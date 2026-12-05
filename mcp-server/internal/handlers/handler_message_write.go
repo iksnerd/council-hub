@@ -173,6 +173,14 @@ func (r *Registry) handlePostToRoom(ctx context.Context, req *mcp.CallToolReques
 		return msg(roomNotFoundMessage(r.Server, args.RoomID, r.disconnectedPeersNote()))
 	}
 
+	// Looked up before the post, which would otherwise create the spelling.
+	authorNote := ""
+	if existing, posts, aerr := r.Server.CaseVariantAuthor(args.Author); aerr != nil {
+		r.Server.Logger.Warn("author case lookup failed", "room_id", args.RoomID, "error", aerr)
+	} else if existing != "" {
+		authorNote = fmt.Sprintf("\n\nNote: author %q differs only in case from %q (%d earlier posts); pick one spelling so mentions and cursors stay together.", strings.TrimSpace(args.Author), existing, posts)
+	}
+
 	out, err := r.applyPost(in)
 	if err != nil {
 		if ue, ok := err.(postUserError); ok {
@@ -212,7 +220,7 @@ func (r *Registry) handlePostToRoom(ctx context.Context, req *mcp.CallToolReques
 	}
 
 	r.Server.Logger.Info("Message posted", "room_id", args.RoomID, "author", args.Author, "type", args.MessageType, "msg_id", out.MessageID, "pinned", out.Pinned)
-	return msg(formatPostResult(args, out, "") + healthHint + workspaceNote + mentionNote)
+	return msg(formatPostResult(args, out, "") + healthHint + workspaceNote + mentionNote + authorNote)
 }
 
 // PinFreshWindow is how recent another author's pin must be for post_to_room
