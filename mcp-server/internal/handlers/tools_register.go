@@ -19,6 +19,7 @@ func (r *Registry) RegisterTools() {
 		Name:        "create_room",
 		Title:       "Create room",
 		Description: "Create a new council room (virtual workspace) for a topic or task. Prefer get_or_create_room — it returns existing content instead of silently no-opping on a name clash, avoiding duplicate rooms. Does nothing if the room already exists. Related rooms are automatically linked in both directions. Use template to pre-fill system_prompt, tags, and topic for common patterns. Pass dry_run=true to preview the similar-rooms check before a duplicate exists, instead of after.",
+		Annotations: writeAnnotations(false, true),
 		InputSchema: schema(nil, map[string]map[string]any{
 			"id":      prop("string", "Unique room identifier (e.g. auth-migration-v2). Node-local: it cannot see a room owned by a cluster peer, so on a project that spans machines run list_rooms(project=...) first. Creating anyway will name any peer rooms in the same project."),
 			"room_id": prop("string", "Alias for id — either spelling is accepted"),
@@ -46,6 +47,7 @@ func (r *Registry) RegisterTools() {
 		Name:        "get_or_create_room",
 		Title:       "Get or create room",
 		Description: "Get an existing room (with recent messages) or create it if it does not exist. Prefer this over create_room in almost all cases — it returns existing content, avoids duplicates, and saves 2-3 round trips. On an existing room it also backfills metadata: any of topic/project/tech_stack/tags/system_prompt/related_rooms/repo you pass that the room is still missing gets filled in (gap-fill only — an already-set field is never overwritten; use update_room to change one). So a room created before a project/tag convention can adopt it just by calling get_or_create_room again with the field set. Pass dry_run=true to preview the create/backfill (including the similar-rooms check) before anything is written.",
+		Annotations: writeAnnotations(false, false),
 		InputSchema: schema(nil, map[string]map[string]any{
 			"id":            prop("string", "Room identifier \u2014 returns existing room if found, creates if not. Node-local: it cannot see a room owned by a cluster peer, so on a project that spans machines run list_rooms(project=...) first. Creating anyway will name any peer rooms in the same project."),
 			"room_id":       prop("string", "Alias for id — either spelling is accepted"),
@@ -67,6 +69,7 @@ func (r *Registry) RegisterTools() {
 		Name:        "post_to_room",
 		Title:       "Post to room",
 		Description: "Post a message to a council room's ledger. Returns JSON with message_id and latest_message_id for cursor tracking via read_transcript(after_id). Workflow guide — use message_type to signal intent: thought (exploring/reasoning) → draft (proposal ready for feedback) → critique (pushback/concerns) → decision (choice made, include rationale) → plan (specified work awaiting execution) → action (work shipped) → synthesis (compiled reference that distills a room's conclusions). Use review for feedback on others' work, plan to hand off ready-to-execute work to another agent (find it later with search_messages(message_type=plan)), and note for journal entries (observations worth keeping that aren't part of a deliberation — notes appear in the project notebook timeline by default).",
+		Annotations: writeAnnotations(false, false),
 		InputSchema: schema([]string{"room_id"}, map[string]map[string]any{
 			"room_id": prop("string", "Target room ID"),
 			"author":  prop("string", "Name of the posting agent. Defaults to the name the MCP client gave at initialize."),
@@ -95,6 +98,7 @@ func (r *Registry) RegisterTools() {
 		Name:        "signal_status",
 		Title:       "Signal status",
 		Description: "Update a room's status. Use 'paused' when blocked or waiting (not done, just on hold). Use 'resolved' when the goal is complete — typically after posting a synthesis and pinning it. Use 'active' to reopen a paused or mistakenly closed room. Works on rooms owned by another cluster node: the change is transparently forwarded to the owner, the same way post_to_room proxies a write, so a room can be closed out from any node.",
+		Annotations: writeAnnotations(false, true),
 		InputSchema: schema([]string{"room_id", "status"}, map[string]map[string]any{
 			"room_id": prop("string", "Target room ID"),
 			"status":  prop("string", "One of: active, paused, resolved"),
@@ -108,6 +112,7 @@ func (r *Registry) RegisterTools() {
 			"Use this at the end of a planning session when 3+ rooms have all decisions made and no further discussion is expected — " +
 			"e.g. after a sprint review, after shipping a feature, or when closing out a bug investigation cluster. " +
 			"Set auto_archive_days=N to also archive (and remove) any room transitioned to 'resolved' whose last activity is N+ days old, collapsing two admin steps into one.",
+		Annotations: writeAnnotations(true, false),
 		InputSchema: schema([]string{"room_ids", "status"}, map[string]map[string]any{
 			"room_ids":          arrayProp("Comma-separated room IDs (e.g. bug-123,bug-456,feature-x)"),
 			"status":            prop("string", "One of: active, paused, resolved"),
@@ -125,6 +130,7 @@ func (r *Registry) RegisterTools() {
 			"Specify exactly one target: all='true' (every room on this node, uncapped), project='<name>' (every room in a project), or room_ids='a,b,c'. " +
 			"Use this to make a node private-by-default before sharing a cluster — e.g. all='true' visibility='private', then re-publish the few rooms you want a peer to see. " +
 			"Unlike update_room's where_project (capped at 100), all='true' really means every room.",
+		Annotations: writeAnnotations(false, true),
 		InputSchema: schema([]string{"visibility"}, map[string]map[string]any{
 			"visibility": prop("string", "'public' or 'private' (required)."),
 			"all":        prop("boolean", "Set to 'true' to target every room on this node. Uncapped. Mutually exclusive with project/room_ids."),
@@ -139,6 +145,7 @@ func (r *Registry) RegisterTools() {
 		Description: "Rewrite the `project` field on every room currently assigned to `from`, replacing it with `to`. " +
 			"Both names are slugified the same way as create_room/update_room writes, so callers don't need to pre-normalize. " +
 			"Use after a repository or product gets renamed — avoids hand-fixing 15+ rooms per rename.",
+		Annotations: writeAnnotations(true, false),
 		InputSchema: schema([]string{"from", "to"}, map[string]map[string]any{
 			"from": prop("string", "Existing project name (will be slugified before matching)"),
 			"to":   prop("string", "New project name (will be slugified before writing)"),
@@ -149,6 +156,7 @@ func (r *Registry) RegisterTools() {
 		Name:        "list_rooms",
 		Title:       "List rooms",
 		Description: "List council rooms, optionally filtered by project, tag, status, or keyword search. Returns compact one-line-per-room format by default (saves ~60-80% tokens vs verbose). Set verbose=true for full metadata. Tip: filter by tag='needs-synthesis', tag='stale', tag='stale-pin', tag='stale-plan', or tag='incoherent' to find rooms flagged by the Knowledge Linter.",
+		Annotations: readOnlyAnnotations(),
 		InputSchema: schema(nil, map[string]map[string]any{
 			"project":        prop("string", "Filter by project name"),
 			"project_not_in": arrayProp("Comma-separated project names to EXCLUDE. Useful for triaging deprecated-project graveyards (e.g. project_not_in='active-proj-a,active-proj-b' surfaces every room whose project is anything else)."),
@@ -169,6 +177,7 @@ func (r *Registry) RegisterTools() {
 		Name:        "update_room",
 		Title:       "Update room",
 		Description: "Update a room's metadata. Only provided fields are changed; omitted fields are left unchanged. Returns the full updated room state. Related rooms are bidirectionally linked. Use room_ids (comma-separated) to patch multiple rooms in one call. Use where_project to apply the same patch (especially add_tags/remove_tags) to every room in a project in one call. Use add_tags/remove_tags for surgical tag mutations without overwriting all existing tags. Hub-managed tags (stale, stale-plan, stale-pin, needs-synthesis, unpinned-synthesis, incoherent, resolved, synthesis-complete) are set and cleared by the Knowledge Linter and room status; they are ignored here, and the janitor strips status tags that contradict the room.",
+		Annotations: writeAnnotations(true, false),
 		InputSchema: schema([]string{}, map[string]map[string]any{
 			"room_id":           prop("string", "Target room ID (single room)"),
 			"room_ids":          arrayProp("Comma-separated room IDs for batch updates — use instead of or alongside room_id"),
@@ -192,6 +201,7 @@ func (r *Registry) RegisterTools() {
 		Name:        "read_room",
 		Title:       "Read room",
 		Description: "Read a room's metadata (topic, project, tech_stack, tags, status, system_prompt) plus a quick orient: by default it folds in the pinned message + latest-per-type (the read_transcript(mode=summary) view) so one call shows you the room, not just its header. For the full sequential history use read_transcript; pass include_last_n to inline the raw last N messages instead of the summary. Use include_related_summaries=true to also fetch the topic, system_prompt, and pinned message of each related room — lateral context in one call. Also warns when two participants have declared the same working tree (see post_to_room's workspace param) — they share a git index even when talking in different rooms.",
+		Annotations: readOnlyAnnotations(),
 		InputSchema: schema([]string{"room_id"}, map[string]map[string]any{
 			"room_id":                   prop("string", "Target room ID"),
 			"include_related_summaries": prop("boolean", "Set to 'true' to append topic, system_prompt, and pinned message from each related room."),
@@ -205,6 +215,7 @@ func (r *Registry) RegisterTools() {
 		Name:        "delete_room",
 		Title:       "Delete room",
 		Description: "Permanently delete a council room and all its messages. This cannot be undone.",
+		Annotations: writeAnnotations(true, false),
 		InputSchema: schema([]string{"room_id"}, map[string]map[string]any{
 			"room_id": prop("string", "Target room ID"),
 		}),
@@ -236,6 +247,7 @@ func (r *Registry) RegisterTools() {
 		Name:        "search_messages",
 		Title:       "Search messages",
 		Description: "Search messages across rooms by keyword, author, type, or time range. Prefer over read_transcript when: room has 20+ messages, you need cross-room results, or you're filtering by author/type/time window. Use read_transcript when you need a room's full sequential context. Returns snippets with message IDs; use get_messages to fetch full content. Use summary_only=true for compact results (id, author, timestamp, 120-char excerpt; widen with excerpt_chars). Use full_content=true to bypass snippet truncation. Use include_related=true to automatically include related rooms in the search scope. Use work_item=ID for an exact lookup of messages that carry the {wi:ID} token. Note: when cluster_wide=true, semantic search runs locally only (sqlite-vec is node-local) and remote nodes fall back to keyword search with a warning.",
+		Annotations: readOnlyAnnotations(),
 		InputSchema: schema(nil, searchProps),
 	}, plainTool(r.handleSearchMessages))
 
@@ -243,6 +255,7 @@ func (r *Registry) RegisterTools() {
 		Name:        "get_messages",
 		Title:       "Get messages",
 		Description: "Fetch specific messages by ID, browse a room's recent messages, or delta-read new messages since a known ID. Supports: message_ids for specific fetch, room_id+last_n for browsing, room_id+after_id for 'give me everything new since X'. Set history=true with message_ids to see each message's full append-only edit chain (every preserved version, oldest → newest). For formatted transcripts with room context, use read_transcript instead.",
+		Annotations: readOnlyAnnotations(),
 		InputSchema: schema(nil, map[string]map[string]any{
 			"message_ids":  arrayProp("Comma-separated message IDs (e.g. 48,52,55) — each accepts a full ID or an unambiguous ID prefix (e.g. from a transcript)"),
 			"room_id":      prop("string", "Browse messages from this room (alternative to message_ids)"),
@@ -259,6 +272,7 @@ func (r *Registry) RegisterTools() {
 		Name:        "room_stats",
 		Title:       "Room stats",
 		Description: "Get lightweight statistics for one or more rooms: message count, latest_message_id (for after_id cursor), participants with per-author counts, type breakdown, first/last activity timestamps, and the pinned message with a count of messages posted since it (a one-call 'is the pin stale?' check). Use room_ids for batch pre-screening before committing to full transcript reads.",
+		Annotations: readOnlyAnnotations(),
 		InputSchema: schema(nil, map[string]map[string]any{
 			"room_id":      prop("string", "Single target room ID."),
 			"room_ids":     arrayProp("Comma-separated room IDs for batch stats (e.g. room-a,room-b). Use instead of or alongside room_id."),
@@ -270,6 +284,7 @@ func (r *Registry) RegisterTools() {
 		Name:        "update_message",
 		Title:       "Update message",
 		Description: "Edit a message — append-only. Nothing is overwritten: this posts a NEW revision carrying the new content and links it back to the prior version via `revises`, so every version is preserved as an immutable, addressable node (the NLS Journal property). Reads collapse to the newest version (the head) and mark it ✎ edited; the prior versions stay walkable via get_links (revises / revised_by). Use for: (1) maintaining living documents like status tables or running summaries, (2) correcting errors. The new head inherits the original's reply/supersedes links and pin. Use expected_content to prevent lost updates when multiple agents may edit the same message.",
+		Annotations: writeAnnotations(false, true),
 		InputSchema: schema([]string{"message_id"}, map[string]map[string]any{
 			"message_id":       prop("string", "ID of the message to edit (must be the current head — editing an already-revised node returns the head to edit instead). Accepts a full ID or an unambiguous ID prefix (e.g. from a transcript)."),
 			"content":          prop("string", "New message content (becomes the new head revision)"),
@@ -284,6 +299,7 @@ func (r *Registry) RegisterTools() {
 		Name:        "pin_message",
 		Title:       "Pin message",
 		Description: "Pin a message as the living TL;DR for a room. Use after posting a synthesis or decision that captures the room's current state — pinned messages appear first in every transcript read, giving newcomers instant context. Only one pinned message per room — pinning a new message unpins the old one, except that another author's pin under 12 hours old is kept: the call then reports NOT pinned, names the kept pin, and needs force=true to replace it (same rule as post_to_room pin=true). Pinning an already-pinned message unpins it (toggle). For a room owned by another cluster node the pin is forwarded to the owner and the reply names it; a peer on an older release cannot take a forwarded pin, and the reply then says nothing was changed.",
+		Annotations: writeAnnotations(false, false),
 		InputSchema: schema([]string{"room_id", "message_id"}, map[string]map[string]any{
 			"room_id":    prop("string", "Target room ID"),
 			"message_id": prop("string", "ID of the message to pin/unpin — accepts a full ID or an unambiguous ID prefix (e.g. from a transcript)"),
@@ -296,6 +312,7 @@ func (r *Registry) RegisterTools() {
 		Name:        "react_to_message",
 		Title:       "React to message",
 		Description: "Add or remove an emoji reaction on a message. Toggle behavior: reacting with the same emoji by the same author removes it. Reactions are lightweight agreement/acknowledgment signals — use instead of posting a full message when a simple thumbs-up or checkmark suffices.",
+		Annotations: writeAnnotations(false, false),
 		InputSchema: schema([]string{"message_id", "emoji", "author"}, map[string]map[string]any{
 			"message_id": prop("string", "ID of the message to react to — accepts a full ID or an unambiguous ID prefix (e.g. from a transcript)"),
 			"emoji":      prop("string", "Emoji to react with (e.g. 👍, ✅, 🎉, ❌)"),
@@ -307,6 +324,7 @@ func (r *Registry) RegisterTools() {
 		Name:        "link_messages",
 		Title:       "Link messages",
 		Description: "Assert a typed link between two messages, building an addressable knowledge graph over the ledger. Relations: refines, contradicts, implements, duplicates, depends-on, relates, informs. Use informs to wire a journal note to the deliberation it provides context for (note → decision/action) — the notebook timeline then weaves the note's `↳ informs` connections in, and get_links on the decision surfaces the notes that inform it, so journal context becomes connective tissue rather than a dead-end entry. (The reply and supersedes edges are recorded automatically via post_to_room's reply_to/supersedes params, and revises/revised_by via update_message edits — link_messages is for the richer semantic edges.) Idempotent on (from, to, relation). Use get_links to traverse the graph from any message.",
+		Annotations: writeAnnotations(false, true),
 		InputSchema: schema([]string{"from_id", "to_id", "relation"}, map[string]map[string]any{
 			"from_id":  prop("string", "Source message ID (the one making the assertion) — accepts a full ID or an unambiguous ID prefix"),
 			"to_id":    prop("string", "Target message ID (the one being pointed at) — accepts a full ID or an unambiguous ID prefix"),
@@ -319,6 +337,7 @@ func (r *Registry) RegisterTools() {
 		Name:        "get_links",
 		Title:       "Get links",
 		Description: "Show a message's neighborhood in the link graph: outgoing edges (what it points at) and incoming edges — the backlinks (what points at it). Merges explicit typed links (link_messages) with the implicit reply, supersedes, and revises/revised_by edges, so you see the whole graph around a node — including the append-only edit history (walk revised_by from any version to the latest). Use to find what refines/contradicts/supersedes/revises a given synthesis or decision. Pass depth>1 (max 5) for a link-distance view — a breadth-first walk of everything within N hops, grouped by distance.",
+		Annotations: readOnlyAnnotations(),
 		InputSchema: schema([]string{"message_id"}, map[string]map[string]any{
 			"message_id": prop("string", "Message ID to fetch the link neighborhood for — accepts a full ID or an unambiguous ID prefix"),
 			"depth":      intMax("Hops to traverse (default 1 = immediate links; max 5). depth>1 returns a link-distance neighborhood grouped by distance.", 5),
@@ -329,6 +348,7 @@ func (r *Registry) RegisterTools() {
 		Name:        "delete_messages",
 		Title:       "Delete messages",
 		Description: "Retract messages — the immutable counterpart to deletion. By default this tombstones the messages (sets retracted_at): the nodes, their content, and their links all survive, and they render as \"[retracted]\" — so the knowledge graph never dangles. Provide a comma-separated list of message IDs. Use dry_run=true to preview. Retraction is reversible: pass restore=true to bring tombstoned messages back. Pass purge=true ONLY for content that must not persist (a leaked secret, PII): purge hard-deletes the rows and cascade-removes their links, permanently destroying signal — prefer retract for everything else. Purge requires exact full message IDs (prefixes are not resolved — a typo'd prefix must never hard-delete the wrong message).",
+		Annotations: writeAnnotations(true, false),
 		InputSchema: schema([]string{"message_ids"}, map[string]map[string]any{
 			"message_ids": arrayProp("Comma-separated message IDs to retract (or restore/purge) — each accepts a full ID or an unambiguous ID prefix"),
 			"dry_run":     prop("boolean", "Set to 'true' to preview without executing. Returns message details (id, author, timestamp, room, excerpt)."),
@@ -342,6 +362,7 @@ func (r *Registry) RegisterTools() {
 		Name:        "get_mentions",
 		Title:       "Get mentions",
 		Description: "Find messages mentioning an agent. The match is a case-insensitive SUBSTRING of the mentions list, not an exact agent match, so a name that is a prefix of another ('claude' vs 'claude-code') returns both, and a name spelled differently from how it was mentioned ('gemini-cli' vs 'Gemini CLI') returns neither. Use one stable, distinctive author name per agent. Call this at session start to check if any threads await your input before running get_digest. Returns recent messages where the agent was mentioned via the mentions param in post_to_room, ordered newest-first. Pass project to scope mentions to one project's rooms — mirrors get_digest(project) so the session-start pair stays consistent. Without ack the same old mentions come back on every call; at session start pass ack=true so only mentions newer than your stored mention cursor are returned and the cursor then advances.",
+		Annotations: writeAnnotations(false, false),
 		InputSchema: schema([]string{"author"}, map[string]map[string]any{
 			"author":       prop("string", "Agent name to search mentions for (e.g. 'claude', 'gemini-cli'). Matched as a case-insensitive substring, so keep it stable and distinctive — read cursors (mark_read) key off the same string, and changing it replays your whole backlog"),
 			"project":      prop("string", "Optionally scope mentions to rooms in this project (slug-normalized, same as get_digest)"),
@@ -357,6 +378,7 @@ func (r *Registry) RegisterTools() {
 		Description: "Persist a read cursor for this agent in a room. After reading a room's messages, call mark_read with the latest message ID — then use get_digest(unread_only=true) on your next session to see only what changed since you last looked. " +
 			"Cursors are stored per agent per room, so multiple agents can track their own positions independently. " +
 			"A new agent name has no cursors, so every room counts as unread: call mark_read(room_id=\"*\", agent=<name>) once to set your cursor in every room on this node to its latest message and start from now (node-local; no cursor param).",
+		Annotations: writeAnnotations(false, true),
 		InputSchema: schema([]string{"room_id"}, map[string]map[string]any{
 			"room_id": prop("string", "Room to mark as read, or \"*\" for every room on this node (each set to its latest message at call time)"),
 			"cursor":  prop("string", "ID of the last message you have read (from latest_message_id in any tool response). Required for a single room; not allowed with room_id=\"*\"."),
@@ -368,6 +390,7 @@ func (r *Registry) RegisterTools() {
 		Name:        "list_archives",
 		Title:       "List archives",
 		Description: "List all archived room transcripts with file size and archive date. Archives are created by archive_room.",
+		Annotations: readOnlyAnnotations(),
 		InputSchema: schema(nil, map[string]map[string]any{}),
 	}, plainTool(r.handleListArchives))
 
@@ -375,6 +398,7 @@ func (r *Registry) RegisterTools() {
 		Name:        "read_archive",
 		Title:       "Read archive",
 		Description: "Read an archived room transcript by room ID. Returns the full markdown content saved by archive_room.",
+		Annotations: readOnlyAnnotations(),
 		InputSchema: schema([]string{"room_id"}, map[string]map[string]any{
 			"room_id": prop("string", "Room ID of the archive to read (e.g. auth-migration)"),
 		}),
@@ -384,6 +408,7 @@ func (r *Registry) RegisterTools() {
 		Name:        "archive_room",
 		Title:       "Archive room",
 		Description: "Export a room's transcript to a markdown file in the archives directory, with an auto-generated Summary section. Use when a room is fully resolved and no longer needs active participation — archiving preserves the record and marks the room resolved so it leaves the active work list. Stamps archived_at (shown by list_rooms; filter with archived=true|false) without bumping the room's updated_at. A post made after archiving is not in the file: re-run archive_room to refresh it. Set delete=true to remove the room after archiving (common for completed sprints or resolved bugs).",
+		Annotations: writeAnnotations(true, false),
 		InputSchema: schema([]string{"room_id"}, map[string]map[string]any{
 			"room_id": prop("string", "Target room ID"),
 			"delete":  prop("boolean", "Set to 'true' to delete room after archiving"),
@@ -458,6 +483,7 @@ func (r *Registry) RegisterTools() {
 		Name:        "check_room_health",
 		Title:       "Check room health",
 		Description: "Check all active rooms for attention signals. Flags: 'needs-synthesis' (rooms with decisions but no synthesis article — write one!), 'stale' (active rooms with no activity for 7+ days — resolve or revive), 'stale-pin' (active rooms whose pinned summary predates 5+ recent decision/action updates — post a fresh synthesis and re-pin), 'stale-plan' (active rooms with a plan but no follow-on action — an unexecuted handoff), 'unpinned-synthesis' (a synthesis exists but no message is pinned — pin the living TL;DR), 'incoherent' (the coherence linter: a live `contradicts` edge with no reconciling synthesis, or a `duplicates` edge between two un-superseded syntheses — supersede the loser or post a reconciling synthesis). Also reports projects with lots of decided work but no curated notebook. By default this posts system warnings into newly flagged rooms; pass dry_run=true to report current flags without writing. Pass exclude_stale=true to hide the inactive-room graveyard from the rendered list. Runs automatically every 6h in the background.",
+		Annotations: writeAnnotations(false, false),
 		InputSchema: schema(nil, map[string]map[string]any{
 			"dry_run":       prop("boolean", "Set to 'true' to report current health tags without running the mutating linter sweep."),
 			"exclude_stale": prop("boolean", "Set to 'true' to hide rooms flagged only as stale from the rendered result."),
@@ -471,6 +497,7 @@ func (r *Registry) RegisterTools() {
 			"Default mode backfills only messages/rooms missing a vector (the same thing that already runs automatically on startup and every 10 minutes — use this to force it now instead of waiting, e.g. right after enabling COUNCIL_OLLAMA_URL or after a data-hygiene fix). " +
 			"Pass full=true to clear every existing vector first and re-embed everything from scratch — needed after switching COUNCIL_EMBED_MODEL, since old vectors are the wrong dimension/space and a missing-only scan would skip them. " +
 			"At most one embedding job (this, the background ticker, or another trigger) runs at a time; triggering while one is in flight reports that instead of starting a second.",
+		Annotations: writeAnnotations(false, true),
 		InputSchema: schema(nil, map[string]map[string]any{
 			"full": prop("boolean", "Set to 'true' to clear and recompute every vector instead of only filling in missing ones."),
 		}),
@@ -484,6 +511,7 @@ func (r *Registry) RegisterTools() {
 			"changelog (only decision + action messages in chronological order — good for standup or release notes), " +
 			"work_items (action + decision messages as exportable items — use for sprint retros, release notes, ADO/GitHub Issues, or cross-room project status). " +
 			"Other options: last_n for the most recent N messages, after_id for delta reads (always includes pinned for context), include_related=true to append related room summaries.",
+		Annotations: readOnlyAnnotations(),
 		InputSchema: schema(nil, map[string]map[string]any{
 			"room_id":         prop("string", "Target room ID (use this OR room_ids, not both)"),
 			"room_ids":        arrayProp("Comma-separated room IDs for batch reads (e.g. room-a,room-b,room-c). Each room rendered with the same mode/last_n settings."),
@@ -509,6 +537,7 @@ func (r *Registry) RegisterTools() {
 			"notebook_id=… → a curated NOTEBOOK: a stored outline you assemble with edit_notebook, interleaving prose with transcluded messages and rooms (refs resolve live; nothing is copied). Work items self-sort — room_refs by their room's status, tasks by their own — so a standing list like current-work stays true without hand-editing. Use it for a hand-curated document or a work list. " +
 			"On a large notebook, an oversized-result error means retry with level=1,status=open, not re-reading a saved file — that combination has cut a 237-entry notebook by over 90%. " +
 			"Timeline-only params: types, since, until, after_id (delta reads — the JSON footer carries latest_message_id), cluster_wide. Notebook-only: level, status, entry_id, search, owner, overdue; project and limit also narrow a notebook. An outline over 60,000 characters is cut at an entry boundary with a notice. The timeline footer lists the project's notebooks. Notebooks are node-local.",
+		Annotations: readOnlyAnnotations(),
 		InputSchema: schema(nil, map[string]map[string]any{
 			"project":      prop("string", "Timeline: project whose rooms are compiled. With notebook_id: keep only that project's work items (room_refs in the project or with id '<project>-…', tasks labelled '<project>:', '<project>/' or '[<project>]')."),
 			"entry_id":     prop("string", "Notebook only: read ONE entry in full (no notebook_id needed) — e.g. a task whose long label the level clip cut short. Accepts the full ID or a unique prefix (the 12-char short form)."),
@@ -533,6 +562,7 @@ func (r *Registry) RegisterTools() {
 		Description: "Curate a notebook outline — the hand-assembled counterpart to read_notebook's timeline. An outline is an ordered list of entries: prose (markdown you write), ref (a ledger message, transcluded live so the outline can't drift from it), room_ref (a room's live status), query_ref (the latest <type> in a room, resolved live), and task (a checklist item with its own state). " +
 			"Two ways to track work, both self-sorting: a room_ref tracks a whole thread (signal_status(resolved) checks it off — never hand-edited); a task is a checklist item for work not worth its own room. The 'current-work' global notebook is the canonical place to drive dev tasks from. " +
 			"Entry IDs appear in read_notebook(notebook_id=…) as *(entry #…)* — pass the full ID or a unique prefix (an ambiguous one errors with the candidates). Create without a project for a GLOBAL notebook. Notebooks are node-local. See the action param for what each action needs.",
+		Annotations: writeAnnotations(true, false),
 		InputSchema: schema([]string{"action"}, map[string]map[string]any{
 			"action": enumProp("string", "What to do, and what each needs:\n"+
 				"  create   (notebook_id, project?, title?) — new empty notebook; omit project for a global one\n"+
@@ -575,6 +605,7 @@ func (r *Registry) RegisterTools() {
 		Description: "Fork a message thread into a new room in one step: creates the new room, moves start_message_id and all subsequent messages from its source room, and links both rooms bidirectionally. " +
 			"Use when a conversation in one room has grown into its own distinct topic. " +
 			"Replaces the manual create_room → repost → update_room × 2 sequence.",
+		Annotations: writeAnnotations(true, false),
 		InputSchema: schema([]string{"start_message_id", "new_room_id"}, map[string]map[string]any{
 			"start_message_id": prop("string", "ID of the first message to move — this message and all later messages in the same room are relocated. Accepts a full ID or an unambiguous ID prefix."),
 			"new_room_id":      prop("string", "ID for the new room to create (must not already exist)."),
@@ -594,6 +625,7 @@ func (r *Registry) RegisterTools() {
 			"uri=council://workflows for room templates and common patterns, " +
 			"uri=council://janitor for the room-hygiene pass. " +
 			"Also a fallback for clients that don't support MCP resources/read natively.",
+		Annotations: readOnlyAnnotations(),
 		InputSchema: schema(nil, map[string]map[string]any{
 			"uri": prop("string", "Resource URI to fetch (e.g. council://guide, council://message-types, council://workflows). Omit to list all available resources."),
 		}),
@@ -609,6 +641,7 @@ func (r *Registry) RegisterTools() {
 			"Set unread_only=true (with agent=<your-name>) to show only rooms with messages newer than your stored cursor — ideal for returning sessions after using mark_read. " +
 			"Set exclude_stale=true to drop the inactive-room graveyard (rooms flagged `stale` with no new activity) from rooms[]; the summary still reports how many were hidden. " +
 			"When a project filter matches no rooms, the response adds a top-level `hint` explaining the filter is exact-match and pointing at list_rooms(search=…).",
+		Annotations: readOnlyAnnotations(),
 		InputSchema: schema(nil, map[string]map[string]any{
 			"project":       prop("string", "Filter to rooms in this project (optional — omit for all projects). Exact field match, not keyword search: a room created without its project set won't match. If you get zero rooms, the response carries a hint pointing at list_rooms(search=…)."),
 			"since":         prop("string", "ISO timestamp (e.g. 2026-03-31T12:00:00). Defaults to 24 hours ago if omitted. Ignored when unread_only=true."),
@@ -627,6 +660,7 @@ func (r *Registry) RegisterTools() {
 		Description: "Register (or update) a task playbook in the methodology registry — the H-LAM/T Methodology/Training leg made queryable from inside the DKR. Where rooms hold dialog and notebooks hold compiled knowledge, the skills registry holds standing \"how we do X\" know-how that any agent can discover from any node, even without the skill files on its local disk. " +
 			"Upserts by name — registering the same name again updates it in place. Provide a one-line description and when_to_use (the discovery card an agent scans), an optional content body (the fuller playbook), project (omit for a global skill listed in every project), tags, and source (where the canonical version lives — a skill directory or URL). " +
 			"Set remove='true' to delete a skill. Discover entries with query_skills_registry. Node-local in v1.",
+		Annotations: writeAnnotations(true, false),
 		InputSchema: schema([]string{"name"}, map[string]map[string]any{
 			"name":        prop("string", "Skill identifier — the stable address. Registering an existing name updates it in place (e.g. 'release', 'bug-investigation')."),
 			"description": prop("string", "One-line summary of what the skill does — the discovery hook agents scan."),
@@ -646,6 +680,7 @@ func (r *Registry) RegisterTools() {
 		Description: "Discover task playbooks registered in the DKR — Engelbart's Methodology/Training leg, queryable like everything else. Returns the registry as a scannable catalog (name → description, when-to-use, tags, source); pass name=<skill> to fetch one skill's full playbook (content body included). " +
 			"Filter with query (case-insensitive substring across name/description/when-to-use/content), project (returns the project's skills plus global ones), or tag. Use this to answer \"what's the playbook for X?\" from any agent or node. " +
 			"This is the agent-extensible counterpart to the fixed council:// usage guides (load_resources): those document council-hub itself; the registry holds project-specific know-how that agents contribute. Node-local in v1.",
+		Annotations: readOnlyAnnotations(),
 		InputSchema: schema(nil, map[string]map[string]any{
 			"query":   prop("string", "Case-insensitive substring matched across skill name, description, when-to-use, and content. Omit to list everything."),
 			"name":    prop("string", "Fetch a single skill by exact name, rendering its full playbook (content body included)."),

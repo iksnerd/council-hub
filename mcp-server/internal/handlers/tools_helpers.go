@@ -459,3 +459,21 @@ func (c *roomIDCache) Of(roomID, id string) string {
 	}
 	return ids.Of(id)
 }
+
+func ptr[T any](v T) *T { return &v }
+
+// The MCP defaults are destructive, non-idempotent and open-world, so a tool
+// that leaves a hint unset is treated by clients as the riskiest kind. The hub
+// is a closed domain, so every tool sets OpenWorldHint=false.
+
+func readOnlyAnnotations() *mcp.ToolAnnotations {
+	return &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: ptr(false)}
+}
+
+func writeAnnotations(isDestructive, isIdempotent bool) *mcp.ToolAnnotations {
+	return &mcp.ToolAnnotations{
+		DestructiveHint: ptr(isDestructive),
+		IdempotentHint:  isIdempotent,
+		OpenWorldHint:   ptr(false),
+	}
+}
