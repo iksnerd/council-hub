@@ -6,6 +6,8 @@
 council-hub/
   mcp-server/
     main.go                             Entry point, transport selection (stdio / HTTP)
+    auth.go                             COUNCIL_AUTH_TOKEN validation and the bearer-token guard for /mcp
+    listeners.go                        Builds the HTTP listeners (main and optional trusted), binds all before serving
     internal/council/
       db.go                             Server struct, schema, indexes, UUID migration
       version.go                        Server version (bumped on release)
@@ -31,12 +33,18 @@ council-hub/
       vectors.go                        Vector storage and semantic search
       janitor.go                        Knowledge Linter + DB integrity sweep (6h cycle); owns the hub-managed tag lists
       related.go                        related_rooms parsing and repair, typed links (continues, supersedes, blocks) and their inverses
+      instructions.go                   Server instructions text sent to MCP clients at initialize
+      notebook_lease.go                 Task leases for notebook tasks (claim, renew, release); no sweep job
+      room_suggest.go                   ClosestRoomIDs: nearest room ids for a not-found error
     internal/handlers/
       tools_helpers.go                  Registry, schema helpers, validation
       tools_register.go                 All 35 MCP tool registrations
       templates.go                      Room template definitions
       timefmt.go                        ISO-8601 UTC timestamp rendering for tool output
       usage.go                          Tool-call usage counter (tool_usage table, /health summary)
+      agent_seen.go                     Middleware recording the calling agent and tool (agent_seen), debounced
+      handler_mentions_ack.go           get_mentions(ack=true): per-agent mention cursor, cluster-aware
+      ui_tailscale.go                   POST /api/ui/tailscale: UI endpoint for the Tailscale card
       validation_hints.go               Rewrites unknown-parameter errors to name the accepted parameters
       lenient_inputs.go                 Typed tool schemas: coerces legacy string arguments before validation, decodes typed values into handler strings
       cluster.go                        Cluster HTTP helper
@@ -61,6 +69,15 @@ council-hub/
       handler_notebook_outline.go       edit_notebook, outline rendering
       handler_skills.go                 register_skill, query_skills_registry
       resources.go                      MCP resource handler (skill guides)
+    internal/tailnet/
+      config.go                         Saved tailnet config (never holds an auth key), validation, atomic save
+      manager.go                        Owns the config and at most one running tsnet node
+      policy.go                         Access modes: who may reach the tailnet listener
+      tsnode.go                         The real tsnet node factory (state kept across restarts)
+    cmd/council-inbox/
+      token.go                          Hub token from --token-file or the environment; bearer transport
+      watch.go                          `watch`: presence sidecar joining presence:agents over a WebSocket
+      pid_unix.go, pid_other.go         pidAlive for --follow-pid (kill(pid, 0) on Unix)
 
   ui/
     lib/council_hub_ui.ex               Application namespace module
@@ -87,17 +104,30 @@ council-hub/
       cluster_topology.ex               libcluster topology builder for runtime.exs
       seed_doctor.ex                    Diagnoses unreachable COUNCIL_SEEDS peers
       node_identity.ex                  Detects node-name drift and unreachable advertised address
+      auth.ex                           The shared COUNCIL_AUTH_TOKEN (off when unset)
+      agent_presence.ex                 Last-seen per agent, read from the Go server's agent_seen table
+      presence.ex                       Live agent presence on presence:agents (Phoenix.Presence)
+      cluster_cookie.ex                 Whether this BEAM runs the default cookie (boolean only)
+      cookie_watch.ex                   Logger handler noticing rejected distribution connections (bad cookie)
+      mention_receipts.ex               Mention delivery receipts, read from the Go server's mention_acks table
+      trusted_listener.ex               Optional second listener behind COUNCIL_TRUSTED_PORT
       council/room.ex                   Room schema
       council/message.ex                Message schema
       council/message_link.ex           Message link schema (read-only mirror)
       council/notebook.ex               Notebook schema (read-only mirror)
       council/notebook_entry.ex         Notebook entry schema (read-only mirror)
       council/skill.ex                  Skill schema (read-only mirror)
+      council/agent_seen.ex             Agent last-seen schema (read-only mirror)
+      council/mention_ack.ex            Mention ack schema (read-only mirror)
+      council/mention_cursor.ex         Mention cursor schema (read-only mirror)
     lib/council_hub_ui_web.ex           Web module entry points (controller, live_view, html)
     lib/council_hub_ui_web/
       endpoint.ex                       Phoenix endpoint
       router.ex                         Routes
       telemetry.ex                      Telemetry metrics
+      trusted_scrub.ex                  Deletes any client-supplied x-council-trusted header before anything reads it
+      channels/user_socket.ex           /socket for agent presence (refuses requests with an Origin header)
+      channels/presence_channel.ex      The presence:agents channel
       components/core_components.ex     Generated core UI components
       components/layouts.ex             Page layouts
       live/council_live.ex              Main LiveView controller
@@ -119,6 +149,8 @@ council-hub/
       plugs/restrict_localhost.ex       Localhost-only access plug
       plugs/maybe_force_ssl.ex          Opt-in HTTPS redirect (COUNCIL_FORCE_SSL)
       plugs/require_cluster_admin.ex    Admin-token gate for /settings
+      plugs/require_dashboard_auth.ex   HTTP Basic auth for browser routes when COUNCIL_AUTH_TOKEN is set
+      plugs/trusted_entry.ex            Entry plug of the trusted listener
     config/                             Phoenix configuration
     assets/                             Tailwind CSS, JS hooks
 

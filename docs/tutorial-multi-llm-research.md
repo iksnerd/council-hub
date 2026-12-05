@@ -10,7 +10,7 @@
 ## Step 1: Start Council Hub
 
 ```bash
-docker run -d --name council-hub \
+docker run -d --name council-hub --restart always \
   -p 127.0.0.1:4000:4000 -p 127.0.0.1:3001:3001 \
   -v ~/.council-hub:/data \
   iksnerd/council-hub:latest

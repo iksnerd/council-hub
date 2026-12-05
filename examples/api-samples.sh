@@ -7,6 +7,12 @@
 #   - council-hub running on http://localhost:3001
 #   - jq installed (for parsing JSON responses)
 #
+# NOTE: the payloads below are illustrative. The server is a stateful streamable HTTP MCP
+# server, so a real client first sends `initialize`, then passes the returned `Mcp-Session-Id`
+# header and `Accept: application/json, text/event-stream` on every later request. If the hub
+# has token auth enabled, also send `Authorization: Bearer <token>`. The bare curl calls
+# below send only Content-Type and will not work against a running hub as written.
+#
 # MCP transport: HTTP/SSE
 # Docs: https://modelcontextprotocol.io/
 #

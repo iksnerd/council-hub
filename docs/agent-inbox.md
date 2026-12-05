@@ -16,7 +16,7 @@ Set `COUNCIL_INBOX_VERSION=vX.Y.Z` to pin a release (default: latest) or `COUNCI
 
 ### Build from source
 
-You need Go 1.25 or newer and a clone of this repository. `go install` does not work, because the Go module is named `council-hub`, not a GitHub path.
+You need Go 1.26 or newer and a clone of this repository. `go install` does not work, because the Go module is named `council-hub`, not a GitHub path.
 
 ```bash
 cd mcp-server

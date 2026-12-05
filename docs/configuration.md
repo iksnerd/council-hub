@@ -34,6 +34,13 @@ Environment variables for the MCP server, the Phoenix web UI, and clustering.
 | `COUNCIL_TRUSTED_ADDR` | — | Second MCP (`/mcp`) listener without the token requirement, for clients on host loopback, e.g. `:3002`; must differ from `COUNCIL_HTTP_ADDR`. Set it together with `COUNCIL_TRUSTED_PORT`. See [Local trust](#local-trust-two-listeners). |
 | `COUNCIL_FORCE_SSL` | — | `true` redirects http→https. Only enable behind a reverse proxy that sets `x-forwarded-proto`; the server does not terminate TLS, and localhost is always exempt |
 | `COUNCIL_PRESENCE` | `on` | `off` (also `0`, `false`, `no`) starts no presence tracker and makes `/socket` refuse every connection. See [Live presence](#live-presence) |
+| `COUNCIL_MCP_URL` | `http://localhost:3001/mcp` | Client tools (`council-inbox`, channel plugin): hub MCP endpoint. See [agent-inbox.md](agent-inbox.md) |
+| `COUNCIL_CLIENT` | `council-inbox` | Client tools: harness label `council-inbox watch` reports to presence. See [agent-inbox.md](agent-inbox.md) |
+| `COUNCIL_PRESENCE_URL` | `ws://localhost:4000/socket/websocket?vsn=2.0.0` | Client tools: dashboard WebSocket for `council-inbox watch`. See [agent-inbox.md](agent-inbox.md) |
+| `COUNCIL_INBOX_DEBUG` | off | Client tools: `1` makes `council-inbox --hook` write errors to stderr. See [agent-inbox.md](agent-inbox.md) |
+| `PHX_SERVER` | `true` in the image | Internal: makes the release start the Phoenix endpoint. Set by the Dockerfile; leave it |
+| `POOL_SIZE` | `5` | Internal: Ecto connection pool size for the dashboard's read-only database |
+| `DNS_CLUSTER_QUERY` | — | Internal: Phoenix `DNSCluster` query; the image clusters through `COUNCIL_SEEDS`, so leave it unset |
 
 ### Tool usage counter
 
@@ -151,7 +158,7 @@ The trusted listener binds all interfaces inside the container; the container ne
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `RELEASE_COOKIE` | `council` | Shared secret — must match on all nodes; also authenticates cross-node write proxies. The default is public. `/health` reports `cookie_is_default` (a boolean, never the cookie), and `/status` warns when the default is in use while clustering is. The same default applies under `docker run`, `docker compose` and `make docker-run`, so moving a node between them does not change its cookie |
-| `COUNCIL_ALLOW_DEFAULT_COOKIE` | — | **The container refuses to start** when `RELEASE_COOKIE` is the default `council` and the node is clustering (`COUNCIL_SEEDS` is non-empty after seed resolution and LAN discovery). The error names `COUNCIL_COOKIE`/`RELEASE_COOKIE`. Set your own cookie, identical on every peer, or set this to `1` to accept the risk on a network you trust. A single node with no seeds starts as before and only logs a warning. |
+| `COUNCIL_ALLOW_DEFAULT_COOKIE` | — | **The container refuses to start** when `RELEASE_COOKIE` is the default `council` and the node is clustering (`COUNCIL_SEEDS` is non-empty after seed resolution and LAN discovery). The error names `COUNCIL_COOKIE`/`RELEASE_COOKIE`. Under `docker run`, set `RELEASE_COOKIE` (only the Compose files map `COUNCIL_COOKIE` in `.env` to it). Set your own cookie, identical on every peer, or set this to `1` to accept the risk on a network you trust. A single node with no seeds starts as before and only logs a warning. |
 | `RELEASE_NODE` | `council_hub@127.0.0.1` | Unique node name with reachable IP |
 | `COUNCIL_SEEDS` | — | Peers to connect to — bare IPs (`192.168.0.5`), hostnames (`bob`, MagicDNS), or full `node@ip`. Resolved via `:3001/health`. Omit for LAN auto-discovery. |
 | `COUNCIL_NO_DISCOVER` | `0` | Set to `1` to skip the LAN subnet scan on startup (useful on VPN where scanning is unnecessary) |

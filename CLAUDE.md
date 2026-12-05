@@ -29,7 +29,7 @@ When you need an example, use the established placeholders above. Run `/docs-aud
 make docker-build    # Build unified multi-stage image
 make docker-run      # Run container (MCP :3001, UI :4000)
 # docker-compose.yml: 3001/4000 on 127.0.0.1 only, cluster ports unpublished. Remote access:
-# examples/docker-compose.secure.yml; clustering: examples/docker-compose.cluster.yml (needs COUNCIL_COOKIE, CLUSTER_BIND)
+# examples/docker-compose.secure.yml; clustering: examples/docker-compose.cluster.yml (needs COUNCIL_COOKIE in .env, which Compose maps to RELEASE_COOKIE, and CLUSTER_BIND; under plain `docker run` set RELEASE_COOKIE)
 make docker-stop     # Stop and remove container
 make docker-logs     # Tail logs
 make docker-push     # Push to Docker Hub (VERSION=vX.Y.Z)
@@ -54,7 +54,7 @@ Docker Hub image: `iksnerd/council-hub` ([hub.docker.com/r/iksnerd/council-hub](
 
 #### amd64 cannot be built on an Apple Silicon Mac
 
-`make docker-push` publishes **arm64 only**, and this is the standing release path — but know exactly what it costs: it overwrites `:latest`, so every x86 user is left unable to pull the project until a multi-arch build is republished. That is why each release also extends the amd64-unavailable notice in `README.md` and `DOCKERHUB.md`. `PLATFORMS=linux/amd64,linux/arm64` exists as an override but cannot succeed on this machine.
+`make docker-push` publishes **arm64 only**, and it is a fallback only (the `docker.yml` workflow publishes multi-arch on a tag) — know exactly what it costs: it overwrites `:latest`, so every x86 user is left unable to pull the project until a multi-arch build is republished. That is why a fallback release also extends the amd64-unavailable notice in `README.md` and `DOCKERHUB.md`. `PLATFORMS=linux/amd64,linux/arm64` exists as an override but cannot succeed on this machine.
 
 The blocker is the BEAM under x86 emulation, not the Dockerfile and not a cross-compile flag. Under Docker Desktop's QEMU emulation, the `prim_tty` NIF fails to load, so *any* BEAM process dies at startup — the whole `elixir-builder` stage is unreachable:
 
@@ -214,6 +214,12 @@ After a non-trivial task, fold what you learned back into the place that surface
 
 The test: if the same mistake or question could recur, the fix belongs in a durable file, not just this conversation. Keep edits small and specific, and delete guidance that turns out to be wrong.
 
+## More docs
+
+- [docs/tailscale.md](docs/tailscale.md): put the hub on your tailnet as its own device.
+- [docs/clustering-tailscale.md](docs/clustering-tailscale.md): cluster nodes on different machines over a Tailscale sidecar.
+- [docs/gateways.md](docs/gateways.md): using the hub behind a code-mode MCP gateway.
+
 ## Architecture
 
 ### MCP Server (Go)
@@ -258,6 +264,14 @@ Code is organized into `internal/council` (data layer) and `internal/handlers` (
 - `internal/handlers/handler_message_links.go` — `link_messages`, `get_links` (with `depth` link-distance walk). There is no unlink: `link_messages` is idempotent and a link, once asserted, stays.
 - `internal/handlers/handler_message_sync.go` — `mark_read` (`room_id="*"` sets every room's cursor to its latest message in one transaction; `cursor` is optional and rejected with `"*"`).
 - `internal/handlers/handler_mentions_ack.go` — `get_mentions(ack=true)`: only mentions newer than the per-agent cursor (`mention_cursors`), advances it, reports how many older ones the cursor hid, and records receipts (`mention_acks`, first ack time kept). `ack=false` is the old path, untouched. The cursor is per node: each node returns its own unseen mentions against its own cursor, the caller merges them and acks by id back to the owning node (`POST /api/internal/ack_mentions`), at-least-once. A peer on the previous release has no per-node cursor, so its rows are marked untracked, shown every call with one warning and never acked.
+- `internal/council/instructions.go` — `serverInstructions`: the text MCP clients receive at initialize (session-start order: notebook, mentions, digest). A gateway may cap it at 2048 bytes, so tests pin where the key lines end.
+- `internal/council/notebook_lease.go` — task leases: `claim`/`renew`/`release` on a notebook task is a promise until a deadline; no sweep job, an expired lease is taken over by the next claim.
+- `internal/council/room_suggest.go` — `ClosestRoomIDs`: nearest room ids on this node for a room-not-found error.
+- `internal/council/related.go` — `related_rooms` parsing and repair, typed links (continues, supersedes, blocks) and their inverses.
+- `internal/handlers/usage.go` — tool-call usage counter (`tool_usage` table: tool name and count only; summary on `/health`).
+- `internal/handlers/cluster_mention_ack.go` — forwards acked mention ids to the node each came from (`/api/internal/ack_mentions`).
+- `internal/handlers/ui_tailscale.go` — `POST /api/ui/tailscale`: the Settings page's Tailscale card (sign in, access mode, logout); an auth key is used once and never stored.
+- `internal/tailnet/` — lets the Go server join a tailnet as its own device (tsnet) and serve `/mcp` and `/health` there, access checked by Tailscale identity; off by default. `config.go` (saved config), `manager.go` (owns at most one node), `policy.go` (access modes), `tsnode.go` (real tsnet node). See docs/tailscale.md.
 - `listeners.go` (package main) — builds the HTTP listeners: `buildMux` is called once per listener and only the `/mcp` entry differs (bearer-guarded on the main listener, the bare handler on the trusted one); one Registry, one database, one MCP handler instance are shared. `bindAll` binds every listener before serving any, `serveAll` shuts all down together, equal addresses or a bind failure exit non-zero. `/health` reports `trusted_listener`.
 - `internal/handlers/agent_seen.go` — receiving middleware that records the calling agent and tool (`agent_seen`), debounced to one write per agent per 30 s and never allowed to fail or slow the call.
 - `cmd/council-inbox/` — small CLI over the existing `/mcp` endpoint (no server endpoint of its own). One-shot: `get_mentions(ack=true)`, prints new mentions or nothing; `--hook` emits the Claude Code `UserPromptSubmit` JSON only when something is new and never fails a prompt. `watch` (`watch.go`) is the presence sidecar for any agent harness: joins `presence:agents` over a WebSocket (`github.com/coder/websocket`), reconnects with backoff, `--follow-pid` ties it to the agent process. `make build-inbox`. See docs/agent-inbox.md.

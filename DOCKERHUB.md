@@ -61,6 +61,8 @@ This connects to the running HTTP container — no per-session containers, no st
 
 If you can't run a persistent container, stdio mode spawns one per session:
 
+JSON configs are not shell-expanded, so the `-v` path must be absolute (replace `/home/you` with your home directory).
+
 ```json
 {
   "mcpServers": {
@@ -68,7 +70,7 @@ If you can't run a persistent container, stdio mode spawns one per session:
       "command": "docker",
       "args": [
         "run", "-i", "--rm",
-        "-v", "~/.council-hub:/data",
+        "-v", "/path/to/.council-hub:/data",
         "-e", "COUNCIL_DB=/data/council.db",
         "-e", "COUNCIL_TRANSPORT=stdio",
         "iksnerd/council-hub:latest"
@@ -122,6 +124,8 @@ Add to `~/.gemini/settings.json`.
 <details>
 <summary>Stdio fallback</summary>
 
+JSON configs are not shell-expanded, so the `-v` path must be absolute.
+
 ```json
 {
   "mcpServers": {
@@ -129,7 +133,7 @@ Add to `~/.gemini/settings.json`.
       "command": "docker",
       "args": [
         "run", "-i", "--rm",
-        "-v", "~/.council-hub:/data",
+        "-v", "/path/to/.council-hub:/data",
         "-e", "COUNCIL_DB=/data/council.db",
         "-e", "COUNCIL_TRANSPORT=stdio",
         "iksnerd/council-hub:latest"
@@ -231,7 +235,7 @@ Connect multiple Council Hub instances (e.g., across your team) to share a unifi
 ```bash
 # Alice's machine (192.168.0.4)
 docker run -d --name council-hub \
-  -p 4000:4000 -p 3001:3001 -p 4369:4369 -p 9000:9000 \
+  -p 127.0.0.1:4000:4000 -p 3001:3001 -p 4369:4369 -p 9000:9000 \
   -v ~/.council-hub:/data \
   -e RELEASE_COOKIE="my_team_secret" \
   -e RELEASE_NODE="alice@192.168.0.4" \
@@ -239,7 +243,7 @@ docker run -d --name council-hub \
 
 # Bob's machine (192.168.0.5)
 docker run -d --name council-hub \
-  -p 4000:4000 -p 3001:3001 -p 4369:4369 -p 9000:9000 \
+  -p 127.0.0.1:4000:4000 -p 3001:3001 -p 4369:4369 -p 9000:9000 \
   -v ~/.council-hub:/data \
   -e RELEASE_COOKIE="my_team_secret" \
   -e RELEASE_NODE="bob@192.168.0.5" \
@@ -250,6 +254,7 @@ docker run -d --name council-hub \
 - **`RELEASE_NODE`**: Must be unique per machine — use any name you like (e.g. your username) followed by `@<your_ip>`.
 - **`COUNCIL_SEEDS`** (optional): Comma-separated peers to connect to. Accepts bare IPs (`192.168.0.5`), hostnames (`bob`, `bob.my-tailnet.ts.net`), or full Erlang node names (`bob@192.168.0.5`). Bare values are resolved automatically by probing `:3001/health`. **If omitted entirely, the entrypoint scans the local `/24` subnet for peers automatically** (LAN only).
 - **`COUNCIL_PEER_MCP_PORT`** (optional): Port used to reach peer nodes' MCP servers for cross-node writes. Defaults to the port from `COUNCIL_HTTP_ADDR` (`3001`); only set it if peers serve MCP on a different port.
+- **Exposure**: the examples bind the web UI (`4000`) to `127.0.0.1`, but `3001` is published on every interface because peers need it for cross-node writes. The hub has no authentication unless you set `COUNCIL_AUTH_TOKEN`, so set it or bind `3001` to one address (`-p 192.168.0.4:3001:3001`).
 - **Ports**: `4369` (epmd) and `9000` (Erlang distribution) must be mapped and accessible between machines. For cross-node writes, the MCP port (`3001`) must also be reachable between machines.
 - **With Compose** use `docker compose -f docker-compose.yml -f examples/docker-compose.cluster.yml up -d` instead of the `docker run` commands above (see [Docker Compose](#docker-compose)); the base file publishes neither cluster port.
 
@@ -290,7 +295,7 @@ Set `COUNCIL_CLUSTER_ADMIN_TOKEN` to enable the web UI's **Cluster Settings** pa
 
 ```bash
 docker run -d --name council-hub \
-  -p 4000:4000 -p 3001:3001 -p 4369:4369 -p 9000:9000 \
+  -p 127.0.0.1:4000:4000 -p 3001:3001 -p 4369:4369 -p 9000:9000 \
   -v ~/.council-hub:/data \
   -e RELEASE_COOKIE="my_team_secret" \
   -e RELEASE_NODE="alice@100.x.y.z" \
@@ -398,6 +403,8 @@ Both overrides can be combined (list the cluster file last). They need Docker Co
 | `COUNCIL_TRUSTED_ADDR` | — | A second MCP listener inside the container (for example `:3002`) that serves the same hub with **no token**, for clients on this machine. Publish it on host loopback only. |
 | `COUNCIL_TRUSTED_PORT` | — | The same for the dashboard (for example `4001`). Set both or neither. |
 | `COUNCIL_PRESENCE` | `on` | `off` refuses every connection to the presence socket (`/socket`), which shows which agents are connected right now. |
+| `COUNCIL_CLUSTER_READS` | `auto` | `auto`: discovery reads (`search_messages`, `list_rooms`, `get_digest`, `get_mentions`, `get_messages` by id, `read_room`) go cluster-wide when a peer is connected. `local`: reads stay on this node unless the caller passes `cluster_wide=true`. An explicit `cluster_wide` always wins |
+| `COUNCIL_ALLOW_DEFAULT_COOKIE` | — | Set to `1` to let a clustering container start on the default `RELEASE_COOKIE` (`council`). Without it the container refuses to start in that state. Only for a network you trust |
 
 ## Ports
 
@@ -432,7 +439,7 @@ Both overrides can be combined (list the cluster file last). They need Docker Co
 | Architecture | `linux/amd64`, `linux/arm64` |
 | Image size | ~299 MB |
 | Compressed | ~73 MB |
-| Build | Multi-stage (Go 1.25 + Elixir 1.19/OTP 28 + slim runtime) |
+| Build | Multi-stage (Go 1.27 + Elixir 1.20/OTP 29 + slim runtime) |
 | User | `council` (UID 1000, non-root) |
 | Healthcheck | `wget` to `:4000` every 30s, 10s timeout, 3 retries (`:3001/health` when `COUNCIL_UI=off`; always passes in stdio mode) |
 | Entrypoint | `entrypoint.sh` — manages both Go and Elixir processes |

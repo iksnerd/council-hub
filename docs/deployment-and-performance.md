@@ -105,11 +105,9 @@ docker run -d --name council-hub \
 > **Before a team can reach it:** this example publishes the hub on every interface (the repo's own `docker-compose.yml` does not: it binds `3001`/`4000` to `127.0.0.1`), and the hub has no authentication unless you set `COUNCIL_AUTH_TOKEN`. Use `examples/docker-compose.secure.yml` (a token for other machines, none for this one) and see [Authentication](configuration.md#authentication).
 
 ```yaml
-version: '3.8'
-
 services:
   council-hub:
-    image: iksnerd/council-hub:v0.28.0
+    image: iksnerd/council-hub:latest
     restart: always
     ports:
       - "4000:4000"  # Web UI
@@ -210,11 +208,9 @@ server {
 With the repo's own `docker-compose.yml`, add `examples/docker-compose.cluster.yml` instead of writing the ports yourself: `docker compose -f docker-compose.yml -f examples/docker-compose.cluster.yml up -d`, with `COUNCIL_COOKIE` (real secret, same on every node) and `CLUSTER_BIND` (the address peers use) in `.env`. The base file publishes neither `4369` nor `9000`. The standalone example below publishes them on every interface, so bind them to one address if you copy it.
 
 ```yaml
-version: '3.8'
-
 services:
   council-hub-node-1:
-    image: iksnerd/council-hub:v0.28.0
+    image: iksnerd/council-hub:latest
     restart: always
     ports:
       - "4000:4000"
@@ -233,7 +229,7 @@ services:
       - cluster-network
 
   council-hub-node-2:
-    image: iksnerd/council-hub:v0.28.0
+    image: iksnerd/council-hub:latest
     restart: always
     ports:
       - "4000:4000"
@@ -331,7 +327,7 @@ spec:
     spec:
       containers:
       - name: council-hub
-        image: iksnerd/council-hub:v0.28.0
+        image: iksnerd/council-hub:latest
         ports:
         - containerPort: 3001
           name: mcp
@@ -402,13 +398,13 @@ Council Hub uses WAL (Write-Ahead Logging) mode by default. To further optimize:
 docker exec council-hub sqlite3 /data/council.db "PRAGMA cache_size = 10000; PRAGMA journal_size_limit = 50000000;"
 ```
 
-### Embedding Backfill Tuning
+### Embedding Backfill
 
-If Ollama is slow or you want to backfill on a schedule:
+The backfill runs on startup and every 10 minutes. To run it once on demand (needs `COUNCIL_OLLAMA_URL`):
 
 ```bash
-# Control embedding backfill interval (default: 10 minutes)
-docker run ... -e COUNCIL_EMBED_BACKFILL_INTERVAL=1h
+docker exec council-hub council-hub -backfill-embeddings
+# or, from a checkout: make embed-backfill (in mcp-server/)
 ```
 
 ### Query Optimization
