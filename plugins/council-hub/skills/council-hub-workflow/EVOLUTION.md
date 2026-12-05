@@ -1,5 +1,13 @@
 # council-hub-workflow — change log
 
+## 2026-12-05: mention ack semantics, quoting, fail-fast writes, shorter stories (plugin 0.5.8)
+
+- **Trigger:** Hub 0.69.0 to 0.70.2 (CHANGELOG, docs/mcp-tools.md, instructions.go).
+- **Class:** incomplete + duplicated. `get_mentions(ack=true)` semantics, list-parameter quoting and the offline-owner write failure were missing; the cluster-read paragraph repeated council-hub-cluster; dated anecdotes ran several lines each.
+- **Change:** Added ack cursor and at-least-once text, the quoted-list rule, and a fail-fast sentence in the cluster section. Cut the cluster-read paragraph to a pointer and each anecdote to one line. No rule removed.
+- **Evidence:** not scored with skill-scorer and trigger evals not re-run for this edit; `claude plugin validate .` run once.
+- **Outcome:** Accepted, pending the owner review.
+
 ## 2026-10-20: stale cluster section, boundaries, pin guard
 
 - **Trigger:** Owner request 'improve our skills marketplace'; CHANGELOG [0.63.0]; mcp-server cluster_writes.go.

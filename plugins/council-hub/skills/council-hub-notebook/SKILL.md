@@ -79,11 +79,20 @@ DONE, a check mark or `[x]` returns a nudge, but it still adds the entry.
 `uncheck` reopens; `update` rewrites a label without changing state.
 
 Entry ids are the `*(entry #...)*` markers in `read_notebook(notebook_id=...)`.
-Pass the **full** id: UUIDv7 prefixes collide within a millisecond.
+`entry_id` and `after_entry_id` accept a unique prefix. An ambiguous prefix is
+an error that lists the matches, and UUIDv7 prefixes collide within a
+millisecond, so pass the full id when in doubt.
 `ref_id` is the room-id parameter for a `room_ref` (not `room_id`). Re-adding
 a target that is already referenced returns the existing entry, so repeating
 an `add` across sessions does not create duplicates. `ref_ids=[...]` adds a
 batch and keeps the given order.
+
+## Batch start, check and uncheck
+
+`start`, `check` and `uncheck` take `entry_ids` (a JSON array or one
+comma-separated string) instead of `entry_id`. Each id is handled on its own,
+so one bad id fails alone; the reply has one line per id and a count. Passing
+`entry_id` and `entry_ids` together is rejected.
 
 ## Remove one entry vs delete a notebook
 
@@ -91,9 +100,8 @@ batch and keeps the given order.
 - `delete` acts on the **whole** notebook and needs `notebook_id` plus
   `confirm` set to the notebook id or its entry count. It is a soft delete:
   a markdown snapshot goes under `archives/notebooks/`, `restore` undoes it,
-  `purge` (also confirmed) is permanent. It rejects `entry_id`, because
-  before v0.63.0 `delete` with an `entry_id` silently removed an entire
-  419-entry `current-work` (2026-10-18).
+  `purge` (also confirmed) is permanent. It rejects `entry_id`: before
+  v0.63.0 it silently removed a whole 419-entry `current-work` (2026-10-18).
 - Every write reports entry counts before and after. If the count dropped by
   more than you meant, `restore` at once.
 - Never pass `confirm` to make an error go away. Read the count it asks for.
@@ -107,14 +115,18 @@ overflows the client. Ask for less, in this order:
 read_notebook(notebook_id=current-work, status=open, level=1)       # what is open, headings only
 read_notebook(notebook_id=current-work, status=open, project=atlas) # one project's open items
 read_notebook(notebook_id=current-work, entry_id=<id>)              # one entry in full
+read_notebook(notebook_id=current-work, search=<text>)              # entries whose text contains it
 read_notebook(notebook_id=current-work, status=open, limit=20)
 ```
 
 `status` (`open|doing|done`) and `project` filter before entries resolve, so
-they are cheap. `level=1` also clips task labels and room_ref topics to their
-first sentence. If a call overflows anyway, the harness says "read the saved
-file"; retry with these parameters instead of forking a subagent onto the file
-(that cost one session about 625K tokens, 2026-09-27).
+they are cheap; `status=open` drops the done sections, most of a standing
+notebook. `level=1` keeps a task label up to 400 characters, cut at a word
+boundary, and names the `entry_id` to read for the rest; room_ref topics still
+clip to the first sentence. An outline over 60,000 characters is cut at an
+entry boundary with a notice to narrow the read. If a call overflows anyway,
+the harness says "read the saved file"; retry with these parameters instead of
+forking a subagent onto the file (that cost ~625K tokens, 2026-09-27).
 
 Without `notebook_id`, `read_notebook(project=...)` is the project **timeline**
 of typed messages (decision, action, synthesis by default), a different thing.

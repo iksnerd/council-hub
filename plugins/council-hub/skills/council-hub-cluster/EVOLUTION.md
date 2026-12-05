@@ -1,5 +1,13 @@
 # council-hub-cluster - change log
 
+## 2026-12-05: offline owner, shadow warning, mixed versions, LAN warning (plugin 0.5.8)
+
+- **Trigger:** CHANGELOG 0.70.0 to 0.70.2; docs/mcp-tools.md.
+- **Class:** wrong + incomplete. The 'old server, upgrade both nodes' row was stale; the always-local list did not match the docs; no row for a write to a disconnected owner or for `advertised_lan_warning`.
+- **Change:** Reworded the always-local row; added the fail-at-once write behaviour and a not-found-names-disconnected-peers warning; replaced the stale row with a same-release rule and the 0.70+ ack note; added an `advertised_lan_warning` row; shortened the adeloc story.
+- **Evidence:** not scored with skill-scorer and trigger evals not re-run for this edit; `claude plugin validate .` run once.
+- **Outcome:** Accepted, pending the owner review.
+
 ## 2026-12-04: prefer Tailscale or a stable hostname over a LAN IP (plugin 0.5.7)
 
 - **Trigger:** A two-machine cluster on a LAN IP breaks when DHCP changes the address (see CHANGELOG, commit df4b0be).

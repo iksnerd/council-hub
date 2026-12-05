@@ -184,6 +184,17 @@ Local clients keep using `http://localhost:3001/mcp` with **no token and no sign
 
 **Do not enable the token on the only port of a hub people already use.** Every open session that sends no token gets a 401, and Claude Code turns a 401 into a "needs authentication" prompt with nothing to sign in to. The two-port setup above avoids it: the local port needs no token.
 
+## Joining a tailnet directly
+
+The hub can join a tailnet as its own device, with no port forwarding: in the
+UI, **Settings**, **Tailscale** card, **Sign in with Tailscale**. It then
+answers at `https://<name>.<tailnet>.ts.net/mcp`. The tailnet needs MagicDNS and
+HTTPS certificates turned on. Access is owner-only by default (the Tailscale
+user who signed in); Members mode, under Advanced, admits any tailnet user. The
+tailnet side serves only `/mcp` and `/health`. Setup and settings are in
+`docs/tailscale.md` (not the clustering page, which links hub nodes to each
+other).
+
 ## 6. When it does not connect
 
 **`ConnectionRefused` from every client, container reports healthy.** Run
@@ -215,11 +226,7 @@ another, check whether a second registration spawned its own stdio container.
 `docker ps` shows the extras. Consolidate onto one endpoint and one volume.
 
 **Room exists but a tool says it does not, in a cluster.** The room lives on
-another node. Room-scoped writes auto-route to the owning node, and discovery
-reads (`list_rooms`, `search_messages`, `read_room`, `get_digest`,
-`get_mentions`) go cluster-wide by default when a peer is connected
-(`COUNCIL_CLUSTER_READS=local` turns that off; `cluster_wide=false` forces one
-call local). `council-hub-cluster` has the full map. Do not recreate the room locally —
-that makes a shadow copy that never merges.
+another node. Do not recreate the room locally: that makes a shadow copy that
+never merges. `council-hub-cluster` has the cross-node map and the fix.
 
 **`401`, or a client shows "needs authentication" or a sign-in prompt.** The hub has `COUNCIL_AUTH_TOKEN` set and this client is not on the trusted local port or is not sending the token. There is no OAuth to sign in to. On the same machine, point the client at the loopback address the secure override publishes (`http://localhost:3001/mcp`). From another machine, add the `Authorization: Bearer <token>` header and reconnect (`/mcp` or a restart; a running session keeps its old config).

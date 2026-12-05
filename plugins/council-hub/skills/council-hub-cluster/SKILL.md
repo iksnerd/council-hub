@@ -14,10 +14,10 @@ duplicates or a confident "nothing there".
 | Operation | Cross-node behaviour |
 |---|---|
 | `list_rooms`, `search_messages`, `get_digest`, `get_mentions`, `read_room`, `get_messages` by id | Cluster-wide **by default** when a peer is connected (v0.63.0). `cluster_wide=false` forces this node. `COUNCIL_CLUSTER_READS=local` restores opt-in reads. A failed fan-out falls back to this node with a warning |
-| Unread digests, semantic search, filterless search, private rooms | Always local (cursors and vectors are per node) |
+| Semantic search, `include_related`, `get_messages(history=true)`, `get_digest(unread_only)` and private rooms | Always local (cursors and vectors are per node) |
 | `read_transcript`, `room_stats`, `read_notebook` timeline | Opt in with `cluster_wide=true` |
 | Notebook outlines, skills registry, workspaces | Node-local, no flag changes that |
-| `post_to_room`, `signal_status`, `pin_message` | Route to the owning node automatically; the reply names it. A peer on an older release cannot take a forwarded pin, and the reply says nothing was changed |
+| `post_to_room`, `signal_status`, `pin_message` | Route to the owning node automatically; the reply names it. If the owner is disconnected the write fails at once with "Nothing was written" and nothing is queued; retry when the peer is back. A peer on an older release cannot take a forwarded pin, and the reply says nothing was changed |
 | `link_messages` to a peer-owned message | Refused; links are node-local and the error names the owner |
 | `mark_read`, `archive_room`, `update_room`, `delete_room`, `rename_project`, `bulk_*` | Local only. On a peer-owned room they name the owner instead of acting |
 | `get_or_create_room`, `create_room` | Local only, **will create a shadow** (below) |
@@ -26,9 +26,8 @@ duplicates or a confident "nothing there".
 
 `get_or_create_room` does not fan out. Against a room a peer owns it matches
 nothing and creates a same-named local copy. Neither sees the other's
-messages and nothing merges them. Seen 2026-09-17: `adeloc-use-case-fit` was
-created while the real room existed on a peer. So in any project that spans
-machines:
+messages and nothing merges them (seen 2026-09-17). So in any project that
+spans machines:
 
 ```
 list_rooms(project="<project>")                  # already cluster-wide
@@ -37,7 +36,9 @@ get_or_create_room(..., dry_run=true)            # previews similar-room and pee
 
 When a tool says a room is not found and the reply adds a note that a peer owns
 it, take its remedy (usually pass `cluster_wide=true`, or run the call on the
-owner). Do not recreate the room locally.
+owner). A not-found reply that names disconnected peers means the room lives
+there: do not `get_or_create_room`, that makes a shadow. Do not recreate the
+room locally.
 
 ## A clean result is not proof
 
@@ -65,7 +66,9 @@ or open the `/status` page. A multi-node project whose reply lacks the
 | `cookie_mismatch` | A peer dialed this node with a different cookie (logged by the BEAM) | Set the same `RELEASE_COOKIE` on every node |
 | `undialable` | Cookie (only the dialing side sees it) or ports (`4369`, `9000`) differ | Match `RELEASE_COOKIE`, publish both ports |
 | Healthy container, no client can connect | Pinned bind address vanished under a running container | `docker port council-hub`; see council-hub-setup |
-| Cluster reads work, writes to peer rooms 404 | Old server on one node | Upgrade both nodes (`signal_status` now proxies) |
+| A write to a peer-owned room fails with "Nothing was written" | The owner node is disconnected; nothing was queued | Retry when the peer is back; check `cluster_nodes` |
+| `advertised_lan_warning` on `/health` | `RELEASE_NODE` holds a private LAN IP that DHCP can move | Use a Tailscale or other stable name |
+| A feature works on one node and degrades on another | Nodes on different releases | Put every node on the same release. Mention acks (0.70.0) need all nodes on 0.70+; older peers degrade to warnings and repeated mentions |
 
 A rebind is impossible under the image's default distribution mode, so drift
 is detection-only: the remedy is always a restart or a corrected `RELEASE_NODE`.

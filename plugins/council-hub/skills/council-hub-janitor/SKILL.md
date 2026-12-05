@@ -55,11 +55,10 @@ reply warns about it. `get_digest(unread_only=true)` caps at 30
 rooms (`limit=N` or `limit=all` changes it; the summary reports `truncated`).
 
 Discovery reads go cluster-wide on their own when a peer is connected, so a
-flagged room may be owned by another node. Room-scoped writes (`post_to_room`,
-`signal_status`, `pin_message`) route to the owner automatically; `archive_room`,
-`update_room`, `mark_read` and the `bulk_*` tools do not: they
-name the owning node instead of acting (read cursors are node-local). Private rooms (`visibility=private`) are node-local and are never
-in a cluster read. `cluster_wide=false` forces this node alone.
+flagged room may be owned by another node. Room-scoped writes route to the
+owner; `archive_room`, `update_room`, `mark_read` and the `bulk_*` tools do
+not: they name the owning node instead of acting. The full map is in
+`council-hub-cluster`.
 
 ## Per-room actions
 

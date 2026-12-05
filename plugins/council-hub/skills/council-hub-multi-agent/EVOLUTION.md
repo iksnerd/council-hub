@@ -1,5 +1,13 @@
 # council-hub-multi-agent — change log
 
+## 2026-12-05: cluster ack semantics, list quoting, gateway section (plugin 0.5.8)
+
+- **Trigger:** Hub 0.70.0 per-node mention cursors; 0.70.1 instruction cap and quoting note; docs/gateways.md.
+- **Class:** incomplete.
+- **Change:** Mentions section gained the per-node cursor, at-least-once delivery and older-peer repeat; added the list-quoting rule; new short 'Behind a gateway' section (author on writes, 2048-byte note cut, outcome unknown); cross-node paragraph cut to a pointer.
+- **Evidence:** not scored with skill-scorer and trigger evals not re-run for this edit; `claude plugin validate .` run once.
+- **Outcome:** Accepted, pending the owner review.
+
 ## 2026-10-20: v0.63.0 coordination features
 
 - **Trigger:** CHANGELOG [0.63.0]: room-scoped prefixes, links, idempotency_key, 12h pin guard, reopen, mark_read neighbour warning, cluster-wide get_mentions.

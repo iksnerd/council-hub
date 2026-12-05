@@ -1,5 +1,13 @@
 # council-hub-setup — change log
 
+## 2026-12-05: Tailscale join section, shorter cluster note (plugin 0.5.8)
+
+- **Trigger:** Hub joins a tailnet itself (docs/tailscale.md).
+- **Class:** missing + duplicated.
+- **Change:** New 'Joining a tailnet directly' section after 'Securing it', pointing to docs/tailscale.md; the cluster-read paragraph in the troubleshooting list cut to a pointer.
+- **Evidence:** not scored with skill-scorer and trigger evals not re-run for this edit; `claude plugin validate .` run once.
+- **Outcome:** Accepted, pending the owner review.
+
 ## 2026-12-04: Tailscale or a stable hostname as the two-machine cluster default (plugin 0.5.7)
 
 - **Trigger:** A two-machine cluster on a LAN IP breaks when DHCP changes the address (see CHANGELOG, commit df4b0be).

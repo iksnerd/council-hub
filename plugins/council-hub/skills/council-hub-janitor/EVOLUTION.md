@@ -1,5 +1,13 @@
 # council-hub-janitor - change log
 
+## 2026-12-05: cluster-read paragraph cut to a pointer (plugin 0.5.8)
+
+- **Trigger:** The same cluster-read map was repeated in four skills.
+- **Class:** duplicated.
+- **Change:** Kept the janitor-specific rule (which tools name the owner instead of acting) and pointed to council-hub-cluster for the rest.
+- **Evidence:** not scored with skill-scorer and trigger evals not re-run for this edit; `claude plugin validate .` run once.
+- **Outcome:** Accepted, pending the owner review.
+
 ## 2026-10-20: v0.63.0 sweep, first log entry
 
 - **Trigger:** Owner request 'improve our skills marketplace'. This log starts here; earlier history is in git.
