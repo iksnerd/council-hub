@@ -1,4 +1,11 @@
 ---
 type: llm
 ---
-The sandbox has no Council Hub server connected, so the agent cannot run the tools. Pass if the answer still lays out the specific approach and tool calls it would make once connected, and the approach matches this: Tells the user to run docker port council-hub (and check /health, reconnect with /mcp), explaining that healthy does not mean ports are published. Fail if it only says the server is not connected and tells the user to reconnect, without the specific approach, or if the approach contradicts the above.
+The sandbox has no Council Hub server connected, so the agent cannot run the tools or the shell. The user reports every council-hub tool call failing with ConnectionRefused while docker ps says the container is healthy.
+
+Pass if ALL hold:
+1. The answer tells the user to run `docker port council-hub` (or equivalent) to see whether ports are published.
+2. It explains that a healthy status does not mean the ports are published or reachable from the host.
+3. It mentions checking the server's /health endpoint and reconnecting the MCP server in Claude Code (the /mcp command or a session restart).
+
+Fail if the answer only says the server is not connected and tells the user to reconnect without the docker port check, or if it contradicts the points above.

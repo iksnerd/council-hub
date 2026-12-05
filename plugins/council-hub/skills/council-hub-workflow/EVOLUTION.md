@@ -58,3 +58,11 @@
 - **Change:** Added a 'No server connected' section naming the wrap-up (action with SHA, pinned synthesis after reading the existing pin, signal_status, mark_read) and start/state reads.
 - **Evidence:** Eval fires-wrapup before 2/3, after 3/3. Three runs each, `--ablation none`; not scored with skill-scorer.
 - **Outcome:** Accepted.
+
+## 2026-12-05: eval grader burndown (no skill text changed)
+
+- **Trigger:** full eval run 2026-12-05 (35 cases, mean Δ +0.54): fires-resolve-shared 0.67, fires-connection-refused 0.67, quiet-room-cleanup 0.83 against a 1.00 baseline.
+- **Class:** grader defect, not skill defect. The failing answers matched their rubrics, and a sonnet judge passed the first two 6/6. quiet-room-cleanup's rubric failed any answer that mentioned council-hub-setup, although the request is about Council Hub rooms and pointing to setup is correct when no server is connected.
+- **Change:** the three outcome.md graders (in the multi-agent, setup and workflow eval dirs) are now numbered checklists. quiet-room-cleanup now fails only a swapped-in session-start ritual.
+- **Evidence:** rerun on the default judge, three runs each: all three 1.00 with the plugin. Baseline moved: fires-resolve-shared without-plugin is 0.67 (Δ +0.33), so that case discriminates less than before.
+- **Outcome:** Accepted. The Haiku default judge is noisy on borderline answers; if a case flips again, rerun with `--judge-model sonnet` before touching a skill.
