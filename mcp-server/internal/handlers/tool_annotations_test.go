@@ -132,3 +132,56 @@ func TestToolsListJSONCarriesAnnotations(t *testing.T) {
 		t.Errorf("tool %s missing from tools/list", name)
 	}
 }
+
+// toolListingChars counts the characters an agent pays for in tools/list: each
+// tool's description plus every property description. The full JSON listing is
+// larger (names, schemas), but this is the part that grows when someone adds
+// prose.
+func toolListingChars(t *testing.T) (total int, perTool map[string]int) {
+	t.Helper()
+	cs, _ := setupIntegrationTest(t)
+	list, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	perTool = map[string]int{}
+	for _, tool := range list.Tools {
+		n := len(tool.Description)
+		raw, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			t.Fatalf("marshal schema for %s: %v", tool.Name, err)
+		}
+		var sch struct {
+			Properties map[string]struct {
+				Description string `json:"description"`
+			} `json:"properties"`
+		}
+		if err := json.Unmarshal(raw, &sch); err != nil {
+			t.Fatalf("unmarshal schema for %s: %v", tool.Name, err)
+		}
+		for _, p := range sch.Properties {
+			n += len(p.Description)
+		}
+		perTool[tool.Name] = n
+		total += n
+	}
+	return total, perTool
+}
+
+// A ceiling on the prose in tools/list. Agents pay for it in every session, so a
+// description that grows should be a decision, not drift. Raise the ceiling
+// deliberately in the same change that adds the text.
+func TestToolListingSizeCeiling(t *testing.T) {
+	const ceiling = 33000
+	const perToolCeiling = 4500
+	total, perTool := toolListingChars(t)
+	t.Logf("tools/list prose: %d chars across %d tools", total, len(perTool))
+	if total > ceiling {
+		t.Errorf("tools/list prose is %d chars, over the %d ceiling: trim a description or raise the ceiling on purpose", total, ceiling)
+	}
+	for name, n := range perTool {
+		if n > perToolCeiling {
+			t.Errorf("tool %s has %d chars of description and property text, over %d: split it or trim it", name, n, perToolCeiling)
+		}
+	}
+}
