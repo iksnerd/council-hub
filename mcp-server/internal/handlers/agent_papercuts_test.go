@@ -7,15 +7,17 @@ import (
 	"testing"
 )
 
-// Every array-typed property must say it takes a JSON array or ONE
-// comma-separated string, and that either is quoted, so no agent has to guess the spelling.
+// Every array-typed property must say it takes a JSON array. tags and mentions,
+// the params agents have failed to quote, spell out the full rule: a JSON array
+// or ONE comma-separated string, either quoted.
 func TestEveryArrayPropertyStatesAcceptedForms(t *testing.T) {
 	cs, _ := setupIntegrationTest(t)
 	list, err := cs.ListTools(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = "JSON array of strings or ONE comma-separated string; quote either"
+	const want = "JSON array"
+	const fullRule = "JSON array of strings or ONE comma-separated string; quote either"
 	seen := 0
 	for _, tool := range list.Tools {
 		raw, _ := json.Marshal(tool.InputSchema)
@@ -33,6 +35,9 @@ func TestEveryArrayPropertyStatesAcceptedForms(t *testing.T) {
 			seen++
 			if !strings.Contains(p.Description, want) {
 				t.Errorf("%s.%s description lacks %q: %s", tool.Name, name, want, p.Description)
+			}
+			if (name == "tags" || name == "mentions") && !strings.Contains(p.Description, fullRule) {
+				t.Errorf("%s.%s description lacks the full rule %q: %s", tool.Name, name, fullRule, p.Description)
 			}
 		}
 	}
@@ -87,5 +92,12 @@ func TestArrayPropDescriptionJoinsAcceptedForms(t *testing.T) {
 		if got, _ := arrayProp(desc)["description"].(string); got != want {
 			t.Errorf("arrayProp(%q) description = %q, want %q", desc, got, want)
 		}
+	}
+}
+
+func TestListPropDescriptionIsShort(t *testing.T) {
+	got, _ := listProp("Room ids.")["description"].(string)
+	if want := "Room ids. JSON array."; got != want {
+		t.Errorf("listProp description = %q, want %q", got, want)
 	}
 }

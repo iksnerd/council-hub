@@ -18,158 +18,139 @@ func (r *Registry) RegisterTools() {
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
 		Name:        "create_room",
 		Title:       "Create room",
-		Description: "Create a new council room (virtual workspace) for a topic or task. Prefer get_or_create_room — it returns existing content instead of silently no-opping on a name clash, avoiding duplicate rooms. Does nothing if the room already exists. Related rooms are automatically linked in both directions. Use template to pre-fill system_prompt, tags, and topic for common patterns. Pass dry_run=true to preview the similar-rooms check before a duplicate exists, instead of after.",
+		Description: "Create a room. No-op if the id exists; prefer get_or_create_room. Related rooms are linked both ways. dry_run=true previews the similar-rooms check without writing. template: brainstorm, bug, decision-log, review or sprint.",
 		Annotations: writeAnnotations(false, true),
 		InputSchema: schema(nil, map[string]map[string]any{
-			"id":      prop("string", "Unique room identifier (e.g. auth-migration-v2). Node-local: it cannot see a room owned by a cluster peer, so on a project that spans machines run list_rooms(project=...) first. Creating anyway will name any peer rooms in the same project."),
-			"room_id": prop("string", "Alias for id — either spelling is accepted"),
-			"dry_run": prop("boolean", "Set to 'true' to preview — same similar-rooms and peer-project checks, nothing written. Check this before a real call whenever a name/topic/tags collision is plausible; otherwise the duplicate already exists by the time the advisory notice shows it."),
-			"template": prop("string", "Pre-fill system_prompt, tags, and topic for a common pattern. "+
-				"Available templates — brainstorm (open-ended idea exploration; tags: brainstorm,exploration), "+
-				"bug (single bug investigation lifecycle; tags: bug,investigation), "+
-				"decision-log (architectural decision record / ADR; tags: decision,architecture), "+
-				"review (code/design/proposal review workflow; tags: review), "+
-				"sprint (sprint coordination and retrospective; tags: sprint,planning). "+
-				"Explicit fields override template defaults."),
-			"topic":         prop("string", "What this room is about"),
-			"project":       prop("string", "Project grouping for filtering"),
+			"id":            prop("string", "Room id, e.g. auth-migration-v2. Node-local: cannot see rooms on a cluster peer; run list_rooms(project=...) first."),
+			"room_id":       prop("string", "Alias for id."),
+			"dry_run":       prop("boolean", "true previews the checks; nothing is written."),
+			"template":      prop("string", "brainstorm, bug, decision-log, review or sprint. Fills system_prompt, tags and topic; explicit fields win."),
+			"topic":         prop("string", "What the room is about"),
+			"project":       prop("string", "Project grouping"),
 			"tech_stack":    prop("string", "Technologies involved"),
-			"tags":          arrayProp("Comma-separated labels. Hub-managed tags (stale, stale-plan, stale-pin, needs-synthesis, unpinned-synthesis, incoherent, resolved, synthesis-complete) are ignored."),
-			"system_prompt": prop("string", "Instructions injected into transcripts for LLM context"),
-			"related_rooms": arrayProp("Comma-separated IDs of related rooms; a JSON array string is also accepted. Optional link type as type:id (continues, supersedes, blocks; default relates), e.g. 'continues:old-room, other-room'. Bidirectional: the linked room gets the inverse (continued-by, superseded-by, blocked-by). IDs matching no room on this node are kept with a warning"),
-			"visibility":    prop("string", "'public' (default) or 'private'. Private rooms are node-local — excluded from all cluster fan-out (cluster-wide reads and cross-node writes); they live only on this node."),
-			"repo":          prop("string", "Optional git repo for this room (owner/repo, an https clone URL, or git@host:owner/repo). Enables {sha:<hash>} tokens in messages to render as commit links in transcripts and the dashboard. GitHub/Gitea-style commit URLs."),
-			"work_items":    prop("string", "Optional issue-tracker URL template containing {id}, e.g. https://tracker.example.com/items/{id} (http:// or https:// only). Enables {wi:<id>} tokens in messages to render as links to that work item."),
+			"tags":          arrayProp("Room labels. Hub-managed tags (stale, stale-plan, stale-pin, needs-synthesis, unpinned-synthesis, incoherent, resolved, synthesis-complete) are ignored."),
+			"system_prompt": prop("string", "Instructions injected into transcripts"),
+			"related_rooms": listProp("Room ids, each optionally type:id (continues, supersedes, blocks; default relates), e.g. continues:old-room,other-room. Links are two-way. Ids unknown on this node are kept with a warning."),
+			"visibility":    prop("string", "'public' (default) or 'private'. Private rooms stay on this node, out of cluster fan-out."),
+			"repo":          prop("string", "owner/repo or clone URL; enables {sha:<hash>} commit links."),
+			"work_items":    prop("string", "Issue URL template with {id}; enables {wi:<id>} links."),
 		}),
 	}, plainTool(r.handleCreateRoom))
 
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
 		Name:        "get_or_create_room",
 		Title:       "Get or create room",
-		Description: "Get an existing room (with recent messages) or create it if it does not exist. Prefer this over create_room in almost all cases — it returns existing content, avoids duplicates, and saves 2-3 round trips. On an existing room it also backfills metadata: any of topic/project/tech_stack/tags/system_prompt/related_rooms/repo you pass that the room is still missing gets filled in (gap-fill only — an already-set field is never overwritten; use update_room to change one). So a room created before a project/tag convention can adopt it just by calling get_or_create_room again with the field set. Pass dry_run=true to preview the create/backfill (including the similar-rooms check) before anything is written.",
+		Description: "Return a room with its last_n messages, or create it. On an existing room, topic/project/tech_stack/tags/system_prompt/related_rooms/repo you pass fill only fields that are empty; use update_room to overwrite. dry_run=true previews.",
 		Annotations: writeAnnotations(false, false),
 		InputSchema: schema(nil, map[string]map[string]any{
-			"id":            prop("string", "Room identifier \u2014 returns existing room if found, creates if not. Node-local: it cannot see a room owned by a cluster peer, so on a project that spans machines run list_rooms(project=...) first. Creating anyway will name any peer rooms in the same project."),
-			"room_id":       prop("string", "Alias for id — either spelling is accepted"),
-			"dry_run":       prop("boolean", "Set to 'true' to preview — same similar-rooms/peer-project checks and backfill-candidate list, nothing written. Check this before a real call whenever a name/topic/tags collision is plausible; otherwise the duplicate already exists by the time the advisory notice shows it."),
-			"topic":         prop("string", "Topic (set on create; backfilled on an existing room only if its topic is empty)"),
-			"project":       prop("string", "Project grouping (set on create; backfilled on an existing room only if its project is empty)"),
-			"tech_stack":    prop("string", "Technologies (set on create; backfilled on an existing room only if its tech_stack is empty)"),
-			"tags":          arrayProp("Comma-separated labels (set on create; backfilled on an existing room only if its tags are empty)"),
-			"system_prompt": prop("string", "Instructions (set on create; backfilled on an existing room only if its system_prompt is empty)"),
-			"related_rooms": arrayProp("Comma-separated related room IDs, each optionally type:id with type continues|supersedes|blocks (default relates); a JSON array string is also accepted (set on create; backfilled on an existing room only if it has none)"),
-			"visibility":    prop("string", "'public' (default) or 'private', used only when creating. Private rooms are node-local — excluded from all cluster fan-out."),
-			"repo":          prop("string", "Optional git repo (owner/repo or clone URL). Set on create; backfilled on an existing room only if it has no repo. Enables {sha:<hash>} commit-link resolution in this room's transcripts."),
-			"work_items":    prop("string", "Optional issue-tracker URL template containing {id} (http/https). Set on create; backfilled on an existing room only if it has none. Enables {wi:<id>} link resolution in this room's transcripts."),
-			"last_n":        intMax("Number of recent messages to return for existing rooms (default 5, max 50)", 50),
+			"id":            prop("string", "Room id, e.g. auth-migration-v2. Node-local: cannot see rooms on a cluster peer; run list_rooms(project=...) first."),
+			"room_id":       prop("string", "Alias for id."),
+			"dry_run":       prop("boolean", "true previews the checks; nothing is written."),
+			"topic":         prop("string", "What the room is about. Backfilled only if empty."),
+			"project":       prop("string", "Project grouping. Backfilled only if empty."),
+			"tech_stack":    prop("string", "Technologies involved. Backfilled only if empty."),
+			"tags":          arrayProp("Room labels. Backfilled only if empty."),
+			"system_prompt": prop("string", "Instructions injected into transcripts. Backfilled only if empty."),
+			"related_rooms": listProp("Room ids, each optionally type:id (continues, supersedes, blocks; default relates). Backfilled only if empty."),
+			"visibility":    prop("string", "'public' (default) or 'private'; used only on create."),
+			"repo":          prop("string", "owner/repo or clone URL; enables {sha:<hash>} commit links. Backfilled only if empty."),
+			"work_items":    prop("string", "Issue URL template with {id}; enables {wi:<id>} links. Backfilled only if empty."),
+			"last_n":        intMax("Recent messages to return for an existing room (default 5, max 50)", 50),
 		}),
 	}, plainTool(r.handleGetOrCreateRoom))
 
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
 		Name:        "post_to_room",
 		Title:       "Post to room",
-		Description: "Post a message to a council room's ledger. Returns JSON with message_id and latest_message_id for cursor tracking via read_transcript(after_id). Workflow guide — use message_type to signal intent: thought (exploring/reasoning) → draft (proposal ready for feedback) → critique (pushback/concerns) → decision (choice made, include rationale) → plan (specified work awaiting execution) → action (work shipped) → synthesis (compiled reference that distills a room's conclusions). Use review for feedback on others' work, plan to hand off ready-to-execute work to another agent (find it later with search_messages(message_type=plan)), and note for journal entries (observations worth keeping that aren't part of a deliberation — notes appear in the project notebook timeline by default).",
+		Description: "Post a typed message to a room's ledger. Returns JSON {message_id, latest_message_id}. Types: thought, draft, critique, decision, plan, action, synthesis, review, note. Untyped 'message' is skipped by notebook/changelog reads. Per-type guidance: load_resources(uri=council://message-types).",
 		Annotations: writeAnnotations(false, false),
 		InputSchema: schema([]string{"room_id"}, map[string]map[string]any{
-			"room_id": prop("string", "Target room ID"),
-			"author":  prop("string", "Name of the posting agent. Defaults to the name the MCP client gave at initialize."),
-			"message": prop("string", "Message content (markdown supported)"),
-			"content": prop("string", "Alias for message — either spelling is accepted"),
-			"message_type": prop("string", "Lifecycle: thought → draft → critique → decision → plan → action → synthesis. "+
-				"Also review (feedback on someone else's work) and note (a journal entry outside the lifecycle). "+
-				"Defaults to 'message', the untyped catch-all — avoid it: typed reads (read_notebook, search_messages(message_type=…), "+
-				"read_transcript(mode=changelog)) skip it, so an untyped post goes uncounted in the project notebook and decision log. "+
-				"Per-type when-to-use guidance: load_resources(uri=council://message-types)."),
-			"reply_to":        prop("string", "Message ID this is a reply to — full UUID or a transcript's 8-char #prefix, looked up in the room you post to first (a prefix shared with another room is not ambiguity); write room#prefix to target another room. Unknown or ambiguous refs error. Renders as 're: #…' in transcripts"),
-			"mentions":        arrayProp("Comma-separated agent names to explicitly notify (e.g. 'claude,gemini-cli'). Mentioned agents can call get_mentions on startup to find threads awaiting their input. A mention exists only when this parameter is set; \"@name\" in the message text does not count."),
-			"supersedes":      prop("string", "Message ID this one replaces (e.g. an earlier synthesis) — full UUID or an 8-char #prefix (resolved; unknown or ambiguous refs error). Renders as 'supersedes #x' so tooling can dim the dead version. Pinning a new synthesis over an old one sets this automatically."),
-			"mark_read_self":  prop("boolean", "Set 'true' to advance your own read cursor to this new message — folds the end-of-session mark_read into the post (uses author as the agent identity)."),
-			"pin":             prop("boolean", "Set 'true' to pin this message as the room's current pin (auto-unpins the previous one), folding the post→pin dance into one call. Use for the synthesis/decision you want surfaced as the room's living abstract — no separate pin_message round-trip or message_id plumbing. Works cross-node too: on a room owned by a peer the pin is applied on the owner, and the response says whether it landed."),
-			"workspace":       prop("string", "Absolute path of the working tree you are in (your cwd). Optional. If another participant posted from the same tree in the last 24h, the response warns you — disjoint file edits are safe, a shared git index is not. Limits and rationale: council://guide → Sharing a Working Tree."),
-			"force":           prop("boolean", "Set 'true' with pin=true to replace a pin that another author set in the last 12h. Without it such a pin is kept, the message still posts, and the response names the pin it would have replaced."),
-			"reopen":          prop("boolean", "Set 'true' to flip a resolved room back to active as part of this post. Without it, posting to a resolved room still works but the response warns the room is resolved."),
-			"tags":            arrayProp("Comma-separated tags stored on this message (e.g. 'meta-feedback'). Message-level, distinct from room tags."),
-			"links":           prop("string", "Typed links from this message, 'relation:#id' pairs comma-separated (e.g. 'refines:#01a0b156,contradicts:#019ec14a'). Relations as link_messages. An id may be written room#prefix. An unknown relation or ambiguous id rejects the whole post; nothing is written."),
-			"idempotency_key": prop("string", "Any string unique to this logical post. If the call times out and you are unsure it landed, retry with the same key: a repeat by the same author in the same room returns the first message's id instead of posting twice."),
+			"room_id":         prop("string", "Target room ID"),
+			"author":          prop("string", authorDefaultsToClientDesc),
+			"message":         prop("string", "Message content (markdown)"),
+			"content":         prop("string", "Alias for message."),
+			"message_type":    prop("string", "See the description. Default message (avoid)."),
+			"reply_to":        prop("string", "Message id being replied to: full UUID or 8-char prefix, looked up in this room first; room#prefix targets another room. Unknown or ambiguous refs error."),
+			"mentions":        arrayProp("Agent names to notify, e.g. claude,gemini-cli. Only this param creates a mention; \"@name\" in the text does not."),
+			"supersedes":      prop("string", "Message id this one replaces (e.g. an earlier synthesis): full UUID or 8-char prefix. Pinning a synthesis over an old one sets it automatically."),
+			"mark_read_self":  prop("boolean", "true to advance your read cursor (agent = author) to this message."),
+			"pin":             prop("boolean", "true to pin this message, replacing the room's current pin. On a peer-owned room the pin is applied on the owner; the response says whether it landed."),
+			"workspace":       prop("string", "Absolute path of your working tree (cwd). The response warns if another participant posted from the same tree in the last 24h. See council://guide, Sharing a Working Tree."),
+			"force":           prop("boolean", "true with pin=true to replace a pin another author set in the last 12h; otherwise that pin is kept and the message still posts."),
+			"reopen":          prop("boolean", "true to set a resolved room back to active; without it the post works but the response warns the room is resolved."),
+			"tags":            arrayProp("Message-level tags, e.g. meta-feedback (not room tags)."),
+			"links":           prop("string", "'relation:#id' pairs, comma-separated, e.g. refines:#01a0b156,contradicts:#019ec14a. Relations as in link_messages; an id may be room#prefix. An unknown relation or ambiguous id rejects the whole post."),
+			"idempotency_key": prop("string", "Unique string per logical post. Retry a timed-out post with the same key: a repeat by the same author in the same room returns the first message id."),
 		}),
 	}, plainTool(r.handlePostToRoom))
 
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
 		Name:        "signal_status",
 		Title:       "Signal status",
-		Description: "Update a room's status. Use 'paused' when blocked or waiting (not done, just on hold). Use 'resolved' when the goal is complete — typically after posting a synthesis and pinning it. Use 'active' to reopen a paused or mistakenly closed room. Works on rooms owned by another cluster node: the change is transparently forwarded to the owner, the same way post_to_room proxies a write, so a room can be closed out from any node.",
+		Description: "Set a room's status: paused (blocked or waiting), resolved (goal done, usually after a pinned synthesis), active (reopen). The only way to change status (update_room has no status); bulk_status_update for many rooms. Works on peer-owned rooms: forwarded to the owner.",
 		Annotations: writeAnnotations(false, true),
 		InputSchema: schema([]string{"room_id", "status"}, map[string]map[string]any{
 			"room_id": prop("string", "Target room ID"),
-			"status":  prop("string", "One of: active, paused, resolved"),
+			"status":  prop("string", "active, paused or resolved"),
 		}),
 	}, plainTool(r.handleSignalStatus))
 
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
-		Name:  "bulk_status_update",
-		Title: "Bulk status update",
-		Description: "Update the status of multiple rooms in one call. Optionally post a closing message to each room. " +
-			"Use this at the end of a planning session when 3+ rooms have all decisions made and no further discussion is expected — " +
-			"e.g. after a sprint review, after shipping a feature, or when closing out a bug investigation cluster. " +
-			"Set auto_archive_days=N to also archive (and remove) any room transitioned to 'resolved' whose last activity is N+ days old, collapsing two admin steps into one.",
+		Name:        "bulk_status_update",
+		Title:       "Bulk status update",
+		Description: "Set the status of many rooms in one call, optionally posting a closing message to each. For closing out 3+ rooms after a review or ship. auto_archive_days=N also archives and deletes rooms that become resolved and have been idle N+ days.",
 		Annotations: writeAnnotations(true, false),
 		InputSchema: schema([]string{"room_ids", "status"}, map[string]map[string]any{
-			"room_ids":          arrayProp("Comma-separated room IDs (e.g. bug-123,bug-456,feature-x)"),
-			"status":            prop("string", "One of: active, paused, resolved"),
-			"message":           prop("string", "Optional closing message to post to each room before updating status"),
-			"author":            prop("string", "Author name for the closing message (required if message is provided)"),
-			"auto_archive_days": prop("integer", "When set with status='resolved', any room whose last activity is N+ days old is also archived and deleted. Use 0 or omit to skip auto-archive."),
+			"room_ids":          listProp("Room ids, e.g. bug-123,bug-456"),
+			"status":            prop("string", "active, paused or resolved"),
+			"message":           prop("string", "Closing message posted to each room before the status change."),
+			"author":            prop("string", "Author of the closing message; required if message is set."),
+			"auto_archive_days": prop("integer", "With status=resolved: also archive and delete rooms idle N+ days. 0 or omit to skip."),
 		}),
 	}, plainTool(r.handleBulkStatusUpdate))
 
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
-		Name:  "bulk_visibility",
-		Title: "Bulk visibility",
-		Description: "Set room visibility ('public' or 'private') across many rooms in one call. " +
-			"Private rooms are node-local — excluded from all cluster fan-out (cluster-wide reads and cross-node writes); public rooms are shared across the cluster. " +
-			"Specify exactly one target: all='true' (every room on this node, uncapped), project='<name>' (every room in a project), or room_ids='a,b,c'. " +
-			"Use this to make a node private-by-default before sharing a cluster — e.g. all='true' visibility='private', then re-publish the few rooms you want a peer to see. " +
-			"Unlike update_room's where_project (capped at 100), all='true' really means every room.",
+		Name:        "bulk_visibility",
+		Title:       "Bulk visibility",
+		Description: "Set visibility (public or private) on many rooms. Private rooms stay on this node, out of cluster fan-out. Give exactly one target: all=true (every room on this node, uncapped), project, or room_ids. update_room for a few rooms; this for all/project. Typical: all=true visibility=private, then re-publish the rooms a peer should see.",
 		Annotations: writeAnnotations(false, true),
 		InputSchema: schema([]string{"visibility"}, map[string]map[string]any{
-			"visibility": prop("string", "'public' or 'private' (required)."),
-			"all":        prop("boolean", "Set to 'true' to target every room on this node. Uncapped. Mutually exclusive with project/room_ids."),
-			"project":    prop("string", "Target every room in this project. Mutually exclusive with all/room_ids."),
-			"room_ids":   arrayProp("Comma-separated room IDs to target (e.g. bug-123,feature-x). Mutually exclusive with all/project."),
+			"visibility": prop("string", "'public' or 'private'"),
+			"all":        prop("boolean", "true to target every room on this node. Exclusive with project/room_ids."),
+			"project":    prop("string", "Every room in this project. Exclusive with all/room_ids."),
+			"room_ids":   listProp("Room ids. Exclusive with all/project."),
 		}),
 	}, plainTool(r.handleBulkVisibility))
 
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
-		Name:  "rename_project",
-		Title: "Rename project",
-		Description: "Rewrite the `project` field on every room currently assigned to `from`, replacing it with `to`. " +
-			"Both names are slugified the same way as create_room/update_room writes, so callers don't need to pre-normalize. " +
-			"Use after a repository or product gets renamed — avoids hand-fixing 15+ rooms per rename.",
+		Name:        "rename_project",
+		Title:       "Rename project",
+		Description: "Rewrite the project field on every room in `from` to `to`; both are slugified like create_room. Use after a repo or product rename.",
 		Annotations: writeAnnotations(true, false),
 		InputSchema: schema([]string{"from", "to"}, map[string]map[string]any{
-			"from": prop("string", "Existing project name (will be slugified before matching)"),
-			"to":   prop("string", "New project name (will be slugified before writing)"),
+			"from": prop("string", "Existing project name"),
+			"to":   prop("string", "New project name"),
 		}),
 	}, plainTool(r.handleRenameProject))
 
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
 		Name:        "list_rooms",
 		Title:       "List rooms",
-		Description: "List council rooms, optionally filtered by project, tag, status, or keyword search. Returns compact one-line-per-room format by default (saves ~60-80% tokens vs verbose). Set verbose=true for full metadata. Tip: filter by tag='needs-synthesis', tag='stale', tag='stale-pin', tag='stale-plan', or tag='incoherent' to find rooms flagged by the Knowledge Linter.",
+		Description: "List rooms by project, tag, status or keyword. Compact one line per room by default; verbose=true for full metadata. list_rooms = browse; get_digest = activity; check_room_health = flags. Filter tag=needs-synthesis, stale, stale-pin, stale-plan or incoherent to find rooms the linter flagged.",
 		Annotations: readOnlyAnnotations(),
 		InputSchema: schema(nil, map[string]map[string]any{
-			"project":        prop("string", "Filter by project name"),
-			"project_not_in": arrayProp("Comma-separated project names to EXCLUDE. Useful for triaging deprecated-project graveyards (e.g. project_not_in='active-proj-a,active-proj-b' surfaces every room whose project is anything else)."),
+			"project":        prop("string", "Filter by project"),
+			"project_not_in": listProp("Project names to exclude."),
 			"tag":            prop("string", "Filter by tag"),
-			"status":         prop("string", "Filter by status: active, paused, resolved, or all. Default (omitted): active and paused only; the reply says how many resolved rooms were left out."),
-			"search":         prop("string", "Keyword search across room ID, topic/description, and tags. Multi-word queries use AND (all words must match); if nothing matches, falls back to OR so over-specified queries still find the room."),
-			"compact":        prop("string", "Deprecated — compact output is the default; kept so existing callers passing compact=false still work (it maps to verbose)."),
-			"archived":       prop("boolean", "'true' = only rooms archive_room has archived (archived_at set); 'false' = only rooms never archived. With status=resolved, archived=false is the worklist of rooms still to archive. Each listed room shows its archive time and last message time."),
-			"related_to":     prop("string", "Filter to rooms whose related_rooms list contains this room ID. Returns the flat neighborhood around a specific room — pairs with compact listing for a data-dense view."),
-			"limit":          intMax("Max rooms to return (default 50, max 100); the reply says how many matching rooms were left out.", 100),
-			"offset":         intMin("Offset for pagination (default 0)", 0),
-			"verbose":        prop("boolean", "Set to 'true' for full metadata per room (system_prompt, tech_stack, tags, related_rooms)"),
-			"cluster_wide":   prop("boolean", "'true' searches all cluster nodes. Default: cluster-wide when peers are connected (COUNCIL_CLUSTER_READS=local turns that off); 'false' forces this node only."),
+			"status":         prop("string", "active, paused, resolved or all. Default: active and paused; the reply counts resolved rooms left out."),
+			"search":         prop("string", "Keywords across room id, topic and tags. Words are ANDed; with no match it retries as OR."),
+			"compact":        prop("string", "Deprecated; use verbose."),
+			"archived":       prop("boolean", "true: only archived rooms; false: only never-archived. With status=resolved, archived=false lists rooms still to archive."),
+			"related_to":     prop("string", "Rooms whose related_rooms contain this room id."),
+			"limit":          intMax("Max rooms (default 50, max 100); the reply counts the rest.", 100),
+			"offset":         intMin("Pagination offset (default 0)", 0),
+			"verbose":        prop("boolean", "true for full metadata per room (system_prompt, tech_stack, tags, related_rooms)"),
+			"cluster_wide":   clusterWideProp("cluster-wide when a peer is connected"),
 		}),
 	}, lenientTool(r.handleListRooms))
 
@@ -200,21 +181,21 @@ func (r *Registry) RegisterTools() {
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
 		Name:        "read_room",
 		Title:       "Read room",
-		Description: "Read a room's metadata (topic, project, tech_stack, tags, status, system_prompt) plus a quick orient: by default it folds in the pinned message + latest-per-type (the read_transcript(mode=summary) view) so one call shows you the room, not just its header. For the full sequential history use read_transcript; pass include_last_n to inline the raw last N messages instead of the summary. Use include_related_summaries=true to also fetch the topic, system_prompt, and pinned message of each related room — lateral context in one call. Also warns when two participants have declared the same working tree (see post_to_room's workspace param) — they share a git index even when talking in different rooms.",
+		Description: "Room metadata plus orientation: the pinned message and latest per type (the read_transcript summary view). include_last_n inlines raw messages instead. read_transcript for full history, get_messages for ids or deltas. Warns when two participants declared the same working tree.",
 		Annotations: readOnlyAnnotations(),
 		InputSchema: schema([]string{"room_id"}, map[string]map[string]any{
 			"room_id":                   prop("string", "Target room ID"),
-			"include_related_summaries": prop("boolean", "Set to 'true' to append topic, system_prompt, and pinned message from each related room."),
-			"include_last_n":            intMax("Append the last N messages inline after room metadata (max 50). Saves a separate get_messages call.", 50),
+			"include_related_summaries": prop("boolean", "true to add the topic, system_prompt and pin of each related room."),
+			"include_last_n":            intMax("Inline the last N messages (max 50).", 50),
 			"limit":                     intMax("Alias for include_last_n.", 50),
-			"cluster_wide":              prop("boolean", "'true' fetches this room from the cluster node that owns it. Default: tries this node first, then the cluster if it is not here (COUNCIL_CLUSTER_READS=local turns that off); 'false' forces this node only."),
+			"cluster_wide":              clusterWideProp("this node first, then the cluster if the room is not here"),
 		}),
 	}, plainTool(r.handleReadRoom))
 
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
 		Name:        "delete_room",
 		Title:       "Delete room",
-		Description: "Permanently delete a council room and all its messages. This cannot be undone.",
+		Description: "Permanently delete a room and all its messages. Irreversible: archive_room first.",
 		Annotations: writeAnnotations(true, false),
 		InputSchema: schema([]string{"room_id"}, map[string]map[string]any{
 			"room_id": prop("string", "Target room ID"),
@@ -222,31 +203,31 @@ func (r *Registry) RegisterTools() {
 	}, plainTool(r.handleDeleteRoom))
 
 	searchProps := map[string]map[string]any{
-		"query":           prop("string", "Text to search for in message content"),
-		"author":          prop("string", "Filter by author name"),
-		"message_type":    prop("string", "Filter by type: message, thought, draft, decision, plan, action, review, critique, synthesis, note. Use 'synthesis' to find compiled knowledge articles, or 'plan' to surface specified-but-unexecuted work across a project."),
-		"room_id":         prop("string", "Scope search to a specific room"),
-		"room_ids":        arrayProp("Comma-separated room IDs to search across a subset (e.g. bug-123,bug-456). Use instead of room_id for multi-room scoping."),
-		"include_related": prop("boolean", "Set to 'true' to automatically include the room's related_rooms in the search scope (requires room_id). Expands search to 1-level neighbours without specifying room_ids manually."),
-		"project":         prop("string", "Scope search to rooms in this project"),
-		"limit":           intMax("Max results to return (default 20, max 100)", 100),
-		"since":           prop("string", "ISO timestamp (e.g. 2026-04-01T00:00:00). Only return messages at or after this time."),
-		"until":           prop("string", "ISO timestamp (e.g. 2026-04-03T23:59:59). Only return messages at or before this time."),
-		"summary_only":    prop("boolean", "Set to 'true' for compact output: id, author, timestamp, room, type, and 120-char excerpt"),
-		"excerpt_chars":   intRange("With summary_only: excerpt length in characters (default 120, 40-2000). Widen it when the facts sit late in long posts, instead of re-fetching each hit with full_content", 40, 2000),
-		"full_content":    prop("boolean", "Set to 'true' to return the full un-truncated message body instead of a 300-char snippet"),
-		"work_item":       prop("string", "Exact work-item id (letters, digits, '.', '_', '-'): only messages containing the literal token {wi:ID}. Free-text spellings such as 'ABC 12' are not matched. Combines with the other filters by AND; not available with semantic."),
-		"cluster_wide":    prop("boolean", "'true' searches all cluster nodes. Default: cluster-wide when peers are connected (COUNCIL_CLUSTER_READS=local turns that off); 'false' forces this node only. Semantic search is always node-local."),
+		"query":           prop("string", "Text to find in message content"),
+		"author":          prop("string", authorFilterDesc),
+		"message_type":    prop("string", "Filter by type: message, thought, draft, decision, plan, action, review, critique, synthesis, note. synthesis finds compiled knowledge; plan finds unexecuted work."),
+		"room_id":         prop("string", "Limit to one room"),
+		"room_ids":        listProp("Room ids to search (instead of room_id)."),
+		"include_related": prop("boolean", "true to add the room's related_rooms to the scope (needs room_id)."),
+		"project":         prop("string", "Limit to rooms in this project"),
+		"limit":           intMax("Max results (default 20, max 100)", 100),
+		"since":           prop("string", "ISO timestamp (e.g. 2026-04-01T00:00:00); messages at or after it."),
+		"until":           prop("string", "ISO timestamp (e.g. 2026-04-03T23:59:59); messages at or before it."),
+		"summary_only":    prop("boolean", "true for compact rows: id, author, time, room, type, 120-char excerpt."),
+		"excerpt_chars":   intRange("With summary_only: excerpt length (default 120, 40-2000). Widen when facts sit late in long posts.", 40, 2000),
+		"full_content":    prop("boolean", "true for full message bodies instead of 300-char snippets; can return up to limit full bodies."),
+		"work_item":       prop("string", "Exact work-item id (letters, digits, '.', '_', '-'): messages containing {wi:ID}. ANDed with other filters; not with semantic."),
+		"cluster_wide":    clusterWideProp("cluster-wide when a peer is connected; semantic search stays local"),
 	}
 	// Only expose semantic param when an embedding provider is configured.
 	// Avoids agents wasting turns on a feature that will return an error.
 	if r.Server.Embedder != nil {
-		searchProps["semantic"] = prop("boolean", "Set to 'true' for vector similarity search instead of keyword matching. Finds conceptually similar messages even without exact keyword overlap. Requires COUNCIL_OLLAMA_URL (already configured on this server).")
+		searchProps["semantic"] = prop("boolean", "true for vector similarity search instead of keywords. Requires COUNCIL_OLLAMA_URL.")
 	}
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
 		Name:        "search_messages",
 		Title:       "Search messages",
-		Description: "Search messages across rooms by keyword, author, type, or time range. Prefer over read_transcript when: room has 20+ messages, you need cross-room results, or you're filtering by author/type/time window. Use read_transcript when you need a room's full sequential context. Returns snippets with message IDs; use get_messages to fetch full content. Use summary_only=true for compact results (id, author, timestamp, 120-char excerpt; widen with excerpt_chars). Use full_content=true to bypass snippet truncation. Use include_related=true to automatically include related rooms in the search scope. Use work_item=ID for an exact lookup of messages that carry the {wi:ID} token. Note: when cluster_wide=true, semantic search runs locally only (sqlite-vec is node-local) and remote nodes fall back to keyword search with a warning.",
+		Description: "Search messages across rooms by keyword, author, type or time. Prefer over read_transcript for cross-room results, rooms with 20+ messages or filtered lookups. Returns snippets with ids; get_messages fetches full bodies. summary_only gives compact rows, include_related widens the scope to related rooms, work_item=ID finds the {wi:ID} token. Semantic search is node-local; peers fall back to keyword with a warning.",
 		Annotations: readOnlyAnnotations(),
 		InputSchema: schema(nil, searchProps),
 	}, plainTool(r.handleSearchMessages))
@@ -254,107 +235,107 @@ func (r *Registry) RegisterTools() {
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
 		Name:        "get_messages",
 		Title:       "Get messages",
-		Description: "Fetch specific messages by ID, browse a room's recent messages, or delta-read new messages since a known ID. Supports: message_ids for specific fetch, room_id+last_n for browsing, room_id+after_id for 'give me everything new since X'. Set history=true with message_ids to see each message's full append-only edit chain (every preserved version, oldest → newest). For formatted transcripts with room context, use read_transcript instead.",
+		Description: "Fetch raw messages by id (message_ids), browse a room (room_id + last_n), or read what is new after a known id (room_id + after_id). history=true with message_ids returns each message's full edit chain. read_transcript for formatted transcripts.",
 		Annotations: readOnlyAnnotations(),
 		InputSchema: schema(nil, map[string]map[string]any{
-			"message_ids":  arrayProp("Comma-separated message IDs (e.g. 48,52,55) — each accepts a full ID or an unambiguous ID prefix (e.g. from a transcript)"),
-			"room_id":      prop("string", "Browse messages from this room (alternative to message_ids)"),
-			"last_n":       intMax("Number of recent messages to fetch when using room_id (default 10, max 50)", 50),
-			"limit":        intMax("With room_id: alias for last_n when browsing; with after_id/before_id: page size (default 50, max 200). The reply gives the cursor for the next page.", 200),
-			"before_id":    prop("string", "Return the messages just older than this ID (requires room_id), in chronological order. Page backwards with limit."),
-			"after_id":     prop("string", "Return only messages with ID greater than this value (requires room_id). For delta reads without transcript formatting."),
-			"cluster_wide": prop("boolean", "'true' fetches messages from all cluster nodes. Default: cluster-wide when peers are connected and message_ids is given (COUNCIL_CLUSTER_READS=local turns that off); 'false' forces this node only. Room reads stay local."),
-			"history":      prop("boolean", "Set to 'true' (with message_ids) to return each message's full revision history — every preserved version in the append-only edit chain, oldest to newest."),
+			"message_ids":  listProp("Message ids: full or unique prefix, e.g. 01a0b156,019ec14a"),
+			"room_id":      prop("string", "Browse this room (instead of message_ids)"),
+			"last_n":       intMax("Recent messages with room_id (default 10, max 50)", 50),
+			"limit":        intMax("With room_id: alias for last_n; with after_id/before_id: page size (default 50, max 200). The reply gives the next cursor.", 200),
+			"before_id":    prop("string", "Messages just older than this id (needs room_id), chronological."),
+			"after_id":     prop("string", "Messages after this id (needs room_id): a delta read."),
+			"cluster_wide": clusterWideProp("cluster-wide for message_ids when a peer is connected; room reads stay local"),
+			"history":      prop("boolean", "true (with message_ids) to return every revision, oldest to newest."),
 		}),
 	}, plainTool(r.handleGetMessages))
 
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
 		Name:        "room_stats",
 		Title:       "Room stats",
-		Description: "Get lightweight statistics for one or more rooms: message count, latest_message_id (for after_id cursor), participants with per-author counts, type breakdown, first/last activity timestamps, and the pinned message with a count of messages posted since it (a one-call 'is the pin stale?' check). Use room_ids for batch pre-screening before committing to full transcript reads.",
+		Description: "Statistics for one or more rooms: message count, latest_message_id (an after_id cursor), per-author counts, type breakdown, first/last activity, and the pinned message with the count of messages since it (is the pin stale?). Use room_ids to pre-screen before full reads.",
 		Annotations: readOnlyAnnotations(),
 		InputSchema: schema(nil, map[string]map[string]any{
-			"room_id":      prop("string", "Single target room ID."),
-			"room_ids":     arrayProp("Comma-separated room IDs for batch stats (e.g. room-a,room-b). Use instead of or alongside room_id."),
-			"cluster_wide": prop("boolean", "Set to 'true' to fetch stats from all cluster nodes. Default: local only."),
+			"room_id":      prop("string", "Room id"),
+			"room_ids":     listProp("Room ids for batch stats."),
+			"cluster_wide": clusterWideProp("this node only"),
 		}),
 	}, plainTool(r.handleRoomStats))
 
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
 		Name:        "update_message",
 		Title:       "Update message",
-		Description: "Edit a message — append-only. Nothing is overwritten: this posts a NEW revision carrying the new content and links it back to the prior version via `revises`, so every version is preserved as an immutable, addressable node (the NLS Journal property). Reads collapse to the newest version (the head) and mark it ✎ edited; the prior versions stay walkable via get_links (revises / revised_by). Use for: (1) maintaining living documents like status tables or running summaries, (2) correcting errors. The new head inherits the original's reply/supersedes links and pin. Use expected_content to prevent lost updates when multiple agents may edit the same message.",
+		Description: "Append-only edit: posts a new revision linked by revises; reads show the newest. Use expected_content to avoid lost updates.",
 		Annotations: writeAnnotations(false, true),
 		InputSchema: schema([]string{"message_id"}, map[string]map[string]any{
-			"message_id":       prop("string", "ID of the message to edit (must be the current head — editing an already-revised node returns the head to edit instead). Accepts a full ID or an unambiguous ID prefix (e.g. from a transcript)."),
-			"content":          prop("string", "New message content (becomes the new head revision)"),
-			"message_type":     prop("string", "Optionally change message type: message, thought, draft, decision, plan, action, review, critique, synthesis, note"),
-			"expected_content": prop("string", "If provided, the edit fails with the current content if this doesn't match — prevents lost updates when multiple agents edit the same living document."),
-			"append":           prop("string", "Add this text to the end of the message instead of replacing it — the stored content is read server-side, so you never re-transmit a body you are not changing. Mutually exclusive with content. Still posts a revision, so history is preserved. Safe against a concurrent edit: the content read becomes expected_content, so a racing update fails rather than appending to a stale body."),
-			"author":           prop("string", "Optional name of the agent making the edit (attributes the revision; defaults to the original author)"),
+			"message_id":       prop("string", "Message to edit: full id or unique prefix. Must be the current head; a revised message returns the head to edit."),
+			"content":          prop("string", "New content (becomes the new head)"),
+			"message_type":     prop("string", "Change the type: message, thought, draft, decision, plan, action, review, critique, synthesis, note"),
+			"expected_content": prop("string", "The edit fails with the current content if it differs: prevents lost updates."),
+			"append":           prop("string", "Text added to the end instead of replacing the body, so you need not resend it. Exclusive with content. Posts a revision; fails rather than appending to a body changed meanwhile."),
+			"author":           prop("string", "Name for the revision; defaults to the original author."),
 		}),
 	}, plainTool(r.handleUpdateMessage))
 
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
 		Name:        "pin_message",
 		Title:       "Pin message",
-		Description: "Pin a message as the living TL;DR for a room. Use after posting a synthesis or decision that captures the room's current state — pinned messages appear first in every transcript read, giving newcomers instant context. Only one pinned message per room — pinning a new message unpins the old one, except that another author's pin under 12 hours old is kept: the call then reports NOT pinned, names the kept pin, and needs force=true to replace it (same rule as post_to_room pin=true). Pinning an already-pinned message unpins it (toggle). For a room owned by another cluster node the pin is forwarded to the owner and the reply names it; a peer on an older release cannot take a forwarded pin, and the reply then says nothing was changed.",
+		Description: "Pin a message as the room's TL;DR: pinned messages come first in transcript reads. One pin per room; a new pin replaces the old, except another author's pin under 12h old is kept (reported NOT pinned) unless force=true. Pinning an already-pinned message unpins it. On a peer-owned room the pin is forwarded to the owner.",
 		Annotations: writeAnnotations(false, false),
 		InputSchema: schema([]string{"room_id", "message_id"}, map[string]map[string]any{
 			"room_id":    prop("string", "Target room ID"),
-			"message_id": prop("string", "ID of the message to pin/unpin — accepts a full ID or an unambiguous ID prefix (e.g. from a transcript)"),
-			"force":      prop("boolean", "Set 'true' to replace another author's pin that is under 12 hours old (default: keep it and report). Not needed to unpin or to replace your own or an older pin. Forwarded to the owning node for a peer-owned room."),
-			"author":     prop("string", "Who is pinning; defaults to the name your client gave at initialize, like post_to_room. A pin is 'another author's' when its author differs from this. Pass it when your client name is not the name you post under (a client named codex-mcp-client posting as codex would otherwise be refused against its own pins)."),
+			"message_id": prop("string", "Message to pin or unpin: full id or unique prefix"),
+			"force":      prop("boolean", "true to replace another author's pin under 12h old. Not needed to unpin or replace your own or an older pin."),
+			"author":     prop("string", authorDefaultsToClientDesc+" Pass it when your client name differs from the name you post under: a pin is another author's when the names differ."),
 		}),
 	}, plainTool(r.handlePinMessage))
 
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
 		Name:        "react_to_message",
 		Title:       "React to message",
-		Description: "Add or remove an emoji reaction on a message. Toggle behavior: reacting with the same emoji by the same author removes it. Reactions are lightweight agreement/acknowledgment signals — use instead of posting a full message when a simple thumbs-up or checkmark suffices.",
+		Description: "Toggle an emoji reaction on a message (the same emoji by the same author removes it). Use instead of a full post for a simple acknowledgment.",
 		Annotations: writeAnnotations(false, false),
 		InputSchema: schema([]string{"message_id", "emoji", "author"}, map[string]map[string]any{
-			"message_id": prop("string", "ID of the message to react to — accepts a full ID or an unambiguous ID prefix (e.g. from a transcript)"),
-			"emoji":      prop("string", "Emoji to react with (e.g. 👍, ✅, 🎉, ❌)"),
-			"author":     prop("string", "Name of the reacting agent"),
+			"message_id": prop("string", "Message to react to: full id or unique prefix"),
+			"emoji":      prop("string", "Emoji, e.g. 👍 ✅ 🎉 ❌"),
+			"author":     prop("string", "Your agent name. Required: there is no default."),
 		}),
 	}, plainTool(r.handleReactToMessage))
 
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
 		Name:        "link_messages",
 		Title:       "Link messages",
-		Description: "Assert a typed link between two messages, building an addressable knowledge graph over the ledger. Relations: refines, contradicts, implements, duplicates, depends-on, relates, informs. Use informs to wire a journal note to the deliberation it provides context for (note → decision/action) — the notebook timeline then weaves the note's `↳ informs` connections in, and get_links on the decision surfaces the notes that inform it, so journal context becomes connective tissue rather than a dead-end entry. (The reply and supersedes edges are recorded automatically via post_to_room's reply_to/supersedes params, and revises/revised_by via update_message edits — link_messages is for the richer semantic edges.) Idempotent on (from, to, relation). Use get_links to traverse the graph from any message.",
+		Description: "Assert a typed link between two messages. Relations: refines, contradicts, implements, duplicates, depends-on, relates, informs (a note informs the decision or action it gives context for; the notebook timeline weaves it in). reply, supersedes and revises edges are recorded automatically. Idempotent on (from, to, relation); get_links reads the graph.",
 		Annotations: writeAnnotations(false, true),
 		InputSchema: schema([]string{"from_id", "to_id", "relation"}, map[string]map[string]any{
-			"from_id":  prop("string", "Source message ID (the one making the assertion) — accepts a full ID or an unambiguous ID prefix"),
-			"to_id":    prop("string", "Target message ID (the one being pointed at) — accepts a full ID or an unambiguous ID prefix"),
-			"relation": prop("string", "Edge type: refines, contradicts, implements, duplicates, depends-on, relates, or informs (a note → the decision/action it provides context for). Behaviour varies: contradicts/duplicates feed the coherence linter (incoherent flag); informs/relates/refines weave a note into the notebook timeline; implements/depends-on are descriptive — they render as chips and show in get_links, but trigger nothing."),
-			"author":   prop("string", "Optional name of the agent asserting the link"),
+			"from_id":  prop("string", "Source message (makes the assertion): full id or unique prefix"),
+			"to_id":    prop("string", "Target message: full id or unique prefix"),
+			"relation": prop("string", "refines, contradicts, implements, duplicates, depends-on, relates or informs. contradicts/duplicates feed the incoherent flag; informs/relates/refines weave notes into the notebook timeline; implements/depends-on are descriptive."),
+			"author":   prop("string", "Optional: your agent name."),
 		}),
 	}, plainTool(r.handleLinkMessages))
 
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
 		Name:        "get_links",
 		Title:       "Get links",
-		Description: "Show a message's neighborhood in the link graph: outgoing edges (what it points at) and incoming edges — the backlinks (what points at it). Merges explicit typed links (link_messages) with the implicit reply, supersedes, and revises/revised_by edges, so you see the whole graph around a node — including the append-only edit history (walk revised_by from any version to the latest). Use to find what refines/contradicts/supersedes/revises a given synthesis or decision. Pass depth>1 (max 5) for a link-distance view — a breadth-first walk of everything within N hops, grouped by distance.",
+		Description: "A message's link neighborhood: outgoing and incoming edges, typed links plus reply, supersedes and revises/revised_by (walk revised_by to the latest edit). depth>1 (max 5) returns a breadth-first view grouped by distance.",
 		Annotations: readOnlyAnnotations(),
 		InputSchema: schema([]string{"message_id"}, map[string]map[string]any{
-			"message_id": prop("string", "Message ID to fetch the link neighborhood for — accepts a full ID or an unambiguous ID prefix"),
-			"depth":      intMax("Hops to traverse (default 1 = immediate links; max 5). depth>1 returns a link-distance neighborhood grouped by distance.", 5),
+			"message_id": prop("string", "Message: full id or unique prefix"),
+			"depth":      intMax("Hops (default 1, max 5)", 5),
 		}),
 	}, plainTool(r.handleGetLinks))
 
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
 		Name:        "delete_messages",
 		Title:       "Delete messages",
-		Description: "Retract messages — the immutable counterpart to deletion. By default this tombstones the messages (sets retracted_at): the nodes, their content, and their links all survive, and they render as \"[retracted]\" — so the knowledge graph never dangles. Provide a comma-separated list of message IDs. Use dry_run=true to preview. Retraction is reversible: pass restore=true to bring tombstoned messages back. Pass purge=true ONLY for content that must not persist (a leaked secret, PII): purge hard-deletes the rows and cascade-removes their links, permanently destroying signal — prefer retract for everything else. Purge requires exact full message IDs (prefixes are not resolved — a typo'd prefix must never hard-delete the wrong message).",
+		Description: "Retracts messages by default (tombstoned as [retracted], content and links kept; restore=true reverses it); update_message is the edit path. purge=true permanently hard-deletes rows and links: only for secrets/PII, and needs exact full ids. dry_run=true previews.",
 		Annotations: writeAnnotations(true, false),
 		InputSchema: schema([]string{"message_ids"}, map[string]map[string]any{
-			"message_ids": arrayProp("Comma-separated message IDs to retract (or restore/purge) — each accepts a full ID or an unambiguous ID prefix"),
-			"dry_run":     prop("boolean", "Set to 'true' to preview without executing. Returns message details (id, author, timestamp, room, excerpt)."),
-			"author":      prop("string", "Optional name of the agent retracting (recorded as retracted_by)"),
-			"purge":       prop("boolean", "Set to 'true' to permanently destroy instead of retract — hard-deletes the rows and their links. Use only for secrets/PII that must not persist. Requires exact full message IDs (prefixes are not resolved)."),
-			"restore":     prop("boolean", "Set to 'true' to reverse a retraction — clears the tombstone so the messages render normally again."),
+			"message_ids": listProp("Message ids: full or unique prefix (purge needs full ids)."),
+			"dry_run":     prop("boolean", "true previews; nothing changes."),
+			"author":      prop("string", "Optional: your agent name (recorded as retracted_by)."),
+			"purge":       prop("boolean", "true to permanently destroy instead of retract. Secrets/PII only; needs exact full ids."),
+			"restore":     prop("boolean", "true to undo a retraction."),
 		}),
 	}, plainTool(r.handleDeleteMessages))
 
@@ -366,30 +347,28 @@ func (r *Registry) RegisterTools() {
 		InputSchema: schema([]string{"author"}, map[string]map[string]any{
 			"author":       prop("string", "Agent name to search mentions for (e.g. 'claude', 'gemini-cli'). Matched as a case-insensitive substring, so keep it stable and distinctive — read cursors (mark_read) key off the same string, and changing it replays your whole backlog"),
 			"project":      prop("string", "Optionally scope mentions to rooms in this project (slug-normalized, same as get_digest)"),
-			"cluster_wide": prop("boolean", "'true' also searches mentions on all cluster nodes. Default: cluster-wide when peers are connected (COUNCIL_CLUSTER_READS=local turns that off); 'false' forces this node only and the reply then ends with a 'local node only; N nodes in the cluster' line."),
+			"cluster_wide": clusterWideProp("cluster-wide when a peer is connected"),
 			"limit":        intMax("Max results to return (default 20, max 100)", 100),
 			"ack":          prop("boolean", "true to return only mentions newer than this author's mention cursor (case-insensitive, global across rooms) and advance it; the reply says how many older ones it hid. With limit, the OLDEST unseen come first so none is skipped; call again for the rest. Cursors are per node and delivery is at-least-once: a failed ack, or an older peer, repeats mentions (with a warning). Default false: every match, cursor untouched."),
 		}),
 	}, plainTool(r.handleGetMentions))
 
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
-		Name:  "mark_read",
-		Title: "Mark read",
-		Description: "Persist a read cursor for this agent in a room. After reading a room's messages, call mark_read with the latest message ID — then use get_digest(unread_only=true) on your next session to see only what changed since you last looked. " +
-			"Cursors are stored per agent per room, so multiple agents can track their own positions independently. " +
-			"A new agent name has no cursors, so every room counts as unread: call mark_read(room_id=\"*\", agent=<name>) once to set your cursor in every room on this node to its latest message and start from now (node-local; no cursor param).",
+		Name:        "mark_read",
+		Title:       "Mark read",
+		Description: "Save your read cursor in a room; get_digest(unread_only=true) then shows only what changed. Cursors are per agent per room. A new agent name sees every room as unread: mark_read(room_id=\"*\", agent=<name>) once sets every room on this node to its latest message (node-local; no cursor).",
 		Annotations: writeAnnotations(false, true),
 		InputSchema: schema([]string{"room_id"}, map[string]map[string]any{
-			"room_id": prop("string", "Room to mark as read, or \"*\" for every room on this node (each set to its latest message at call time)"),
-			"cursor":  prop("string", "ID of the last message you have read (from latest_message_id in any tool response). Required for a single room; not allowed with room_id=\"*\"."),
-			"agent":   prop("string", "Your agent name — used to namespace cursors across agents. Defaults to 'default' if omitted."),
+			"room_id": prop("string", "Room id, or \"*\" for every room on this node."),
+			"cursor":  prop("string", "Last message id you have read (latest_message_id from any response). Required for one room; not allowed with \"*\"."),
+			"agent":   prop("string", agentCursorDesc),
 		}),
 	}, plainTool(r.handleMarkRead))
 
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
 		Name:        "list_archives",
 		Title:       "List archives",
-		Description: "List all archived room transcripts with file size and archive date. Archives are created by archive_room.",
+		Description: "List archived room transcripts with size and date (made by archive_room).",
 		Annotations: readOnlyAnnotations(),
 		InputSchema: schema(nil, map[string]map[string]any{}),
 	}, plainTool(r.handleListArchives))
@@ -397,21 +376,21 @@ func (r *Registry) RegisterTools() {
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
 		Name:        "read_archive",
 		Title:       "Read archive",
-		Description: "Read an archived room transcript by room ID. Returns the full markdown content saved by archive_room.",
+		Description: "Read an archived room transcript by room id. Returns the whole archive file as markdown; it can be large.",
 		Annotations: readOnlyAnnotations(),
 		InputSchema: schema([]string{"room_id"}, map[string]map[string]any{
-			"room_id": prop("string", "Room ID of the archive to read (e.g. auth-migration)"),
+			"room_id": prop("string", "Room id of the archive (e.g. auth-migration)"),
 		}),
 	}, plainTool(r.handleReadArchive))
 
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
 		Name:        "archive_room",
 		Title:       "Archive room",
-		Description: "Export a room's transcript to a markdown file in the archives directory, with an auto-generated Summary section. Use when a room is fully resolved and no longer needs active participation — archiving preserves the record and marks the room resolved so it leaves the active work list. Stamps archived_at (shown by list_rooms; filter with archived=true|false) without bumping the room's updated_at. A post made after archiving is not in the file: re-run archive_room to refresh it. Set delete=true to remove the room after archiving (common for completed sprints or resolved bugs).",
+		Description: "Export a room's transcript to a markdown archive with a Summary, and mark the room resolved; stamps archived_at (list_rooms archived=true|false). A post made later is not in the file: re-run to refresh. delete=true also removes the room. Archive first: delete_room is irreversible.",
 		Annotations: writeAnnotations(true, false),
 		InputSchema: schema([]string{"room_id"}, map[string]map[string]any{
 			"room_id": prop("string", "Target room ID"),
-			"delete":  prop("boolean", "Set to 'true' to delete room after archiving"),
+			"delete":  prop("boolean", "true to delete the room after archiving."),
 		}),
 	}, plainTool(r.handleArchiveRoom))
 
@@ -482,24 +461,21 @@ func (r *Registry) RegisterTools() {
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
 		Name:        "check_room_health",
 		Title:       "Check room health",
-		Description: "Check all active rooms for attention signals. Flags: 'needs-synthesis' (rooms with decisions but no synthesis article — write one!), 'stale' (active rooms with no activity for 7+ days — resolve or revive), 'stale-pin' (active rooms whose pinned summary predates 5+ recent decision/action updates — post a fresh synthesis and re-pin), 'stale-plan' (active rooms with a plan but no follow-on action — an unexecuted handoff), 'unpinned-synthesis' (a synthesis exists but no message is pinned — pin the living TL;DR), 'incoherent' (the coherence linter: a live `contradicts` edge with no reconciling synthesis, or a `duplicates` edge between two un-superseded syntheses — supersede the loser or post a reconciling synthesis). Also reports projects with lots of decided work but no curated notebook. By default this posts system warnings into newly flagged rooms; pass dry_run=true to report current flags without writing. Pass exclude_stale=true to hide the inactive-room graveyard from the rendered list. Runs automatically every 6h in the background.",
+		Description: "Flag rooms needing attention. needs-synthesis: decisions but no synthesis. stale: no activity for 7+ days. stale-pin: pin predates 5+ decision/action posts. stale-plan: a plan with no follow-on action. unpinned-synthesis: a synthesis exists but nothing is pinned. incoherent: a contradicts edge nothing reconciles, or duplicates between live syntheses. Also lists projects with decided work but no notebook. Posts warnings into newly flagged rooms unless dry_run=true; exclude_stale=true hides stale rooms. Runs every 6h on its own. get_digest = activity, check_room_health = flags, list_rooms = browse.",
 		Annotations: writeAnnotations(false, false),
 		InputSchema: schema(nil, map[string]map[string]any{
-			"dry_run":       prop("boolean", "Set to 'true' to report current health tags without running the mutating linter sweep."),
-			"exclude_stale": prop("boolean", "Set to 'true' to hide rooms flagged only as stale from the rendered result."),
-			"limit":         prop("integer", "Max rooms to return in rooms[] (most recent first). The summary is still computed over the full set, and summary.truncated reports how many were dropped, so the tallies stay honest. Use it when the digest overflows: unread_only and exclude_stale filter by state, neither bounds the count, and a project with hundreds of rooms overflows with both set."),
+			"dry_run":       prop("boolean", "true reports current flags without running the linter sweep."),
+			"exclude_stale": prop("boolean", "true hides rooms flagged only as stale."),
+			"limit":         prop("integer", "Currently ignored: the handler does not read it."),
 		}),
 	}, plainTool(roomHealthHandler))
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
-		Name:  "regenerate_embeddings",
-		Title: "Regenerate embeddings",
-		Description: "Trigger an on-demand semantic-search embedding job in the background (returns immediately — a backfill can take minutes to hours cold). Requires COUNCIL_OLLAMA_URL to be configured. " +
-			"Default mode backfills only messages/rooms missing a vector (the same thing that already runs automatically on startup and every 10 minutes — use this to force it now instead of waiting, e.g. right after enabling COUNCIL_OLLAMA_URL or after a data-hygiene fix). " +
-			"Pass full=true to clear every existing vector first and re-embed everything from scratch — needed after switching COUNCIL_EMBED_MODEL, since old vectors are the wrong dimension/space and a missing-only scan would skip them. " +
-			"At most one embedding job (this, the background ticker, or another trigger) runs at a time; triggering while one is in flight reports that instead of starting a second.",
+		Name:        "regenerate_embeddings",
+		Title:       "Regenerate embeddings",
+		Description: "Start a background embedding job (returns at once; a cold backfill can take hours). Needs COUNCIL_OLLAMA_URL. Default fills only missing vectors (this also runs at startup and every 10 minutes). full=true clears and re-embeds everything: needed after changing COUNCIL_EMBED_MODEL. One job runs at a time.",
 		Annotations: writeAnnotations(false, true),
 		InputSchema: schema(nil, map[string]map[string]any{
-			"full": prop("boolean", "Set to 'true' to clear and recompute every vector instead of only filling in missing ones."),
+			"full": prop("boolean", "true to clear and recompute every vector."),
 		}),
 	}, plainTool(r.handleRegenerateEmbeddings))
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
@@ -514,7 +490,7 @@ func (r *Registry) RegisterTools() {
 			"after_id":        prop("string", "Only messages with ID greater than this (delta reads); pinned always included"),
 			"mode":            enumProp("string", "summary: pinned + latest per type (orientation); changelog: decisions and actions chronologically (standup, release notes); work_items: action + decision messages as exportable items (retros, release notes, issues, cross-room status)", []string{"summary", "changelog", "work_items"}),
 			"include_related": prop("boolean", "true to append a summary of each related room"),
-			"cluster_wide":    prop("boolean", "Set to 'true' to fetch the transcript from the remote cluster node that owns it."),
+			"cluster_wide":    clusterWideProp("this node only"),
 			"show":            arrayProp("Comma list of metadata to render: ids, author, time, reactions. Only those show (content always); omit for all"),
 			"truncate":        prop("string", "'line-one' clips each message to its first line, a scannable overview of a long room. Default: full bodies"),
 			"author":          prop("string", "View filter — only render messages whose author matches (case-insensitive substring, so 'claude' matches 'Claude Code (Opus)')."),
@@ -543,7 +519,7 @@ func (r *Registry) RegisterTools() {
 			"owner":        prop("string", "Outline: only tasks whose owner equals this (case-insensitive)"),
 			"search":       prop("string", "Outline: case-insensitive substring over a task's label, repo and room, a prose entry's text and a room_ref's id and topic. Combines with status, project, owner, overdue"),
 			"overdue":      prop("boolean", "Outline: true to keep only open/doing tasks whose due date (YYYY-MM-DD) is before today (UTC)"),
-			"cluster_wide": prop("boolean", "Timeline only: set to 'true' to compile the timeline from all cluster nodes. Default: local only."),
+			"cluster_wide": clusterWideProp("this node only"),
 		}),
 	}, plainTool(r.handleReadNotebook))
 
@@ -577,34 +553,26 @@ func (r *Registry) RegisterTools() {
 	}, plainTool(r.handleEditNotebook))
 
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
-		Name:  "fork_thread",
-		Title: "Fork thread",
-		Description: "Fork a message thread into a new room in one step: creates the new room, moves start_message_id and all subsequent messages from its source room, and links both rooms bidirectionally. " +
-			"Use when a conversation in one room has grown into its own distinct topic. " +
-			"Replaces the manual create_room → repost → update_room × 2 sequence.",
+		Name:        "fork_thread",
+		Title:       "Fork thread",
+		Description: "Move start_message_id and all later messages into a new room, linking both rooms two-way. Messages are moved out of the source room, not copied.",
 		Annotations: writeAnnotations(true, false),
 		InputSchema: schema([]string{"start_message_id", "new_room_id"}, map[string]map[string]any{
-			"start_message_id": prop("string", "ID of the first message to move — this message and all later messages in the same room are relocated. Accepts a full ID or an unambiguous ID prefix."),
-			"new_room_id":      prop("string", "ID for the new room to create (must not already exist)."),
-			"topic":            prop("string", "Description for the new room. Defaults to 'Forked from <source_room>'."),
-			"project":          prop("string", "Project for the new room. Defaults to the source room's project."),
-			"tags":             arrayProp("Comma-separated tags for the new room."),
+			"start_message_id": prop("string", "First message to move: full id or unique prefix. It and all later messages in its room move."),
+			"new_room_id":      prop("string", "New room id (must not exist)."),
+			"topic":            prop("string", "Defaults to 'Forked from <source_room>'."),
+			"project":          prop("string", "Defaults to the source room's project."),
+			"tags":             arrayProp("Tags for the new room."),
 		}),
 	}, plainTool(r.handleForkThread))
 
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
-		Name:  "load_resources",
-		Title: "Load resources",
-		Description: "Fetch council-hub skill guides (usage patterns, message types, workflow templates). " +
-			"Call with no args on your first session to see what's available. " +
-			"Pass uri=council://guide for core concepts and the session-start workflow, " +
-			"uri=council://message-types for when to use thought/decision/synthesis/etc., " +
-			"uri=council://workflows for room templates and common patterns, " +
-			"uri=council://janitor for the room-hygiene pass. " +
-			"Also a fallback for clients that don't support MCP resources/read natively.",
+		Name:        "load_resources",
+		Title:       "Load resources",
+		Description: "Fetch council-hub guides. No args lists them. uri: council://guide (core concepts, session start), council://message-types, council://workflows, council://janitor. Fallback for clients without MCP resources.",
 		Annotations: readOnlyAnnotations(),
 		InputSchema: schema(nil, map[string]map[string]any{
-			"uri": prop("string", "Resource URI to fetch (e.g. council://guide, council://message-types, council://workflows). Omit to list all available resources."),
+			"uri": prop("string", "Resource URI; omit to list."),
 		}),
 	}, plainTool(r.handleLoadResources))
 
@@ -617,8 +585,8 @@ func (r *Registry) RegisterTools() {
 			"project":       prop("string", "Rooms in this project (omit for all). Exact match, not keyword search; zero matches returns a hint"),
 			"since":         prop("string", "ISO timestamp (e.g. 2026-03-31T12:00:00); default 24 hours ago. Ignored when unread_only=true"),
 			"unread_only":   prop("boolean", "true for only rooms with messages newer than your stored cursor (uses agent). Use after mark_read"),
-			"agent":         prop("string", "Your agent name, used to look up stored read cursors. Only relevant when unread_only=true. Defaults to 'default'."),
-			"cluster_wide":  prop("boolean", "'true' fetches the digest from all cluster nodes. Default: cluster-wide when peers are connected, except unread_only (node-local cursors) (COUNCIL_CLUSTER_READS=local turns that off); 'false' forces this node only."),
+			"agent":         prop("string", agentCursorDesc),
+			"cluster_wide":  clusterWideProp("cluster-wide when a peer is connected, except unread_only"),
 			"limit":         prop("string", "Cap rooms[] at N (positive integer), most-unread first under unread_only, most-recent first otherwise. 'all' lifts the default unread_only cap of 30. The summary still counts every room and reports summary.truncated."),
 			"brief":         prop("boolean", "true for one compact row per room: room_id, new_messages, latest_message_id and a 60-character topic; no excerpt, tags or posted_from. Fetch detail with get_messages(room_id, after_id=...)"),
 			"exclude_stale": prop("boolean", "true to omit inactive stale rooms from rooms[]; the summary still counts them (hidden_stale). stale-pin and stale-plan flags on live rooms stay"),
@@ -626,37 +594,33 @@ func (r *Registry) RegisterTools() {
 	}, plainTool(r.handleGetDigest))
 
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
-		Name:  "register_skill",
-		Title: "Register skill",
-		Description: "Register (or update) a task playbook in the methodology registry — the H-LAM/T Methodology/Training leg made queryable from inside the DKR. Where rooms hold dialog and notebooks hold compiled knowledge, the skills registry holds standing \"how we do X\" know-how that any agent can discover from any node, even without the skill files on its local disk. " +
-			"Upserts by name — registering the same name again updates it in place. Provide a one-line description and when_to_use (the discovery card an agent scans), an optional content body (the fuller playbook), project (omit for a global skill listed in every project), tags, and source (where the canonical version lives — a skill directory or URL). " +
-			"Set remove='true' to delete a skill. Discover entries with query_skills_registry. Node-local in v1.",
+		Name:        "register_skill",
+		Title:       "Register skill",
+		Description: "Register or update a task playbook in the methodology registry (upsert by name): standing \"how we do X\" know-how any agent can find from any node. Give description and when_to_use (the discovery card), optional content (the full playbook), project (omit for a global skill), tags, source. remove=true deletes. Find entries with query_skills_registry. Node-local.",
 		Annotations: writeAnnotations(true, false),
 		InputSchema: schema([]string{"name"}, map[string]map[string]any{
-			"name":        prop("string", "Skill identifier — the stable address. Registering an existing name updates it in place (e.g. 'release', 'bug-investigation')."),
-			"description": prop("string", "One-line summary of what the skill does — the discovery hook agents scan."),
-			"when_to_use": prop("string", "Trigger conditions — when an agent should reach for this playbook (e.g. 'shipping a new version vX.Y.Z')."),
-			"content":     prop("string", "Optional fuller playbook body (markdown). The registry is discovery-first; this carries the steps when you want them inline, returned by query_skills_registry(name=…)."),
-			"project":     prop("string", "Project scope. Omit for a GLOBAL skill — listed in every project's registry view (cross-project methodology)."),
-			"tags":        arrayProp("Comma-separated labels for filtering (e.g. 'release,ci,docker')."),
-			"source":      prop("string", "Pointer to where the canonical skill lives — a skill directory path or URL."),
-			"remove":      prop("boolean", "Set to 'true' to delete the named skill from the registry."),
-			"append":      prop("string", "Add this text to the end of the registered playbook instead of replacing it. The skill must already exist; the discovery card (description, when_to_use, project, tags, source) is preserved unless this call also sets it. Mutually exclusive with content — use it to add a dated reading or a new section without re-transmitting the whole body."),
+			"name":        prop("string", "Skill identifier; registering an existing name updates it (e.g. 'release', 'bug-investigation')."),
+			"description": prop("string", "One-line summary: the discovery hook agents scan."),
+			"when_to_use": prop("string", "When an agent should reach for this playbook (e.g. 'shipping a new version vX.Y.Z')."),
+			"content":     prop("string", "Optional full playbook (markdown), returned by query_skills_registry(name=...)."),
+			"project":     prop("string", "Project scope. Omit for a global skill, listed in every project."),
+			"tags":        arrayProp("Labels for filtering (e.g. release,ci,docker)."),
+			"source":      prop("string", "Where the canonical skill lives: a directory path or URL."),
+			"remove":      prop("boolean", "true to delete the named skill."),
+			"append":      prop("string", "Text added to the end of the registered playbook instead of replacing it. The skill must exist; its discovery card is kept unless this call also sets it. Exclusive with content."),
 		}),
 	}, plainTool(r.handleRegisterSkill))
 
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
-		Name:  "query_skills_registry",
-		Title: "Query skills registry",
-		Description: "Discover task playbooks registered in the DKR — Engelbart's Methodology/Training leg, queryable like everything else. Returns the registry as a scannable catalog (name → description, when-to-use, tags, source); pass name=<skill> to fetch one skill's full playbook (content body included). " +
-			"Filter with query (case-insensitive substring across name/description/when-to-use/content), project (returns the project's skills plus global ones), or tag. Use this to answer \"what's the playbook for X?\" from any agent or node. " +
-			"This is the agent-extensible counterpart to the fixed council:// usage guides (load_resources): those document council-hub itself; the registry holds project-specific know-how that agents contribute. Node-local in v1.",
+		Name:        "query_skills_registry",
+		Title:       "Query skills registry",
+		Description: "List registered task playbooks as a catalog (name, description, when-to-use, tags, source); name=<skill> returns one full playbook. Filter with query, project (plus global skills) or tag. Holds project know-how; load_resources documents council-hub itself. Node-local.",
 		Annotations: readOnlyAnnotations(),
 		InputSchema: schema(nil, map[string]map[string]any{
-			"query":   prop("string", "Case-insensitive substring matched across skill name, description, when-to-use, and content. Omit to list everything."),
-			"name":    prop("string", "Fetch a single skill by exact name, rendering its full playbook (content body included)."),
-			"project": prop("string", "Scope to a project's skills. Global skills (no project) are always included, like global notebooks."),
-			"tag":     prop("string", "Filter to skills carrying this tag (whole-token match)."),
+			"query":   prop("string", "Case-insensitive substring across name, description, when-to-use and content. Omit to list all."),
+			"name":    prop("string", "Exact skill name: returns its full playbook."),
+			"project": prop("string", "A project's skills plus global ones."),
+			"tag":     prop("string", "Skills carrying this tag (whole-token match)."),
 		}),
 	}, plainTool(r.handleQuerySkillsRegistry))
 }

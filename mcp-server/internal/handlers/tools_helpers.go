@@ -390,10 +390,32 @@ func intRange(desc string, min, max int) map[string]any {
 	return intProp(desc, &min, &max)
 }
 
+// Shared property texts, so one rule reads the same in every tool that has it.
+const (
+	authorDefaultsToClientDesc = "Your agent name; defaults to the name the MCP client gave at initialize."
+	authorFilterDesc           = "Only messages by this author."
+	agentCursorDesc            = "Your agent name (the identity for read cursors); defaults to default."
+)
+
+// clusterWideProp is the cluster_wide boolean; defaultText says what a call
+// without it does for this tool.
+func clusterWideProp(defaultText string) map[string]any {
+	return prop("boolean", "true fans out to all cluster nodes; false forces this node. Default: "+defaultText+".")
+}
+
 // arrayProp is a list of strings. A comma-separated string (the old spelling) and
-// a JSON-array string are still accepted; see installLegacyCoercion.
+// a JSON-array string are still accepted; see installLegacyCoercion. It spells out
+// the quoting rule, so use it for the params agents have failed to quote (tags,
+// mentions); listProp is the short form for the rest.
 func arrayProp(desc string) map[string]any {
-	const forms = "JSON array of strings or ONE comma-separated string; quote either."
+	return listPropWith(desc, "JSON array of strings or ONE comma-separated string; quote either.")
+}
+
+func listProp(desc string) map[string]any {
+	return listPropWith(desc, "JSON array.")
+}
+
+func listPropWith(desc, forms string) map[string]any {
 	desc = strings.TrimSuffix(desc, ".") + ". " + forms
 	return map[string]any{
 		"type":        "array",
