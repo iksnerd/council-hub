@@ -16,6 +16,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - The session-start line in the server instructions, `council://guide`, `docs/getting-started.md` and the council-hub skills now reads `read_notebook(notebook_id=current-work, status=open, level=1, limit=25)`. Without `limit` the cockpit read about 58 KB on a large `current-work`; `limit` keeps the most recent entries after the status filter, and the guide says to raise it.
 - `read_notebook`'s empty-result message names the filters the call applied (`status=open, search=..., owner=...`, plus `project`, `entry_id`, `overdue`, `limit`) instead of a fixed "(status/project/entry_id)".
 - `list_rooms` structured output now matches its description: rows are compact by default (`updated` is left out) and carry full metadata only with `verbose=true`. This applies to local and cluster-wide reads.
+- `read_room` on a room owned by a peer node now returns the same orientation as a local room: the pinned message and the latest two live messages per type, read from the owner through the existing `read_transcript` cluster call (no new endpoint), with the same bound as the local path. If the owner is unreachable or an older peer's reply does not decode, it keeps the metadata-only text and adds one line saying why.
 
 ### Fixed
 - `council://guide` named a feedback room, `council-hub-mcp-feedback`, that does not exist. It now says to find the inbox with `list_rooms(tag=meta-feedback)` and names `meta-feedback` as the room.
