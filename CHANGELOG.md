@@ -6,6 +6,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+### Changed
+- The "similar room" hint on `create_room` and `get_or_create_room` scores by rarity instead of a flat 2 per shared tag. Tags and words are weighted by an inverse frequency over the active rooms, so two generic shared tags (`ios`, `feedback`) no longer trip it. A word shared with the candidate's id counts up to 2.0, one shared with its description up to 1.5, and a shared project adds 0.5 only when something else already matched. Candidates are no longer limited to the same project: a room under a different project needs 4.5 instead of 3. Project names are compared without case or punctuation. Results are ordered by score, then id. The hint's wording and when it fires are unchanged.
+
 ## [0.71.0] - 2026-12-05
 
 ### Added
