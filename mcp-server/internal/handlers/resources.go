@@ -62,7 +62,7 @@ newcomers instant context at the top of every future read.
 
 ## Session Start (run in order)
 
-0. ` + "`read_notebook(notebook_id=current-work, status=open, level=1)`" + ` — the cross-project cockpit: what's open everywhere (add ` + "`project=`" + ` to keep one project's items; ` + "`entry_id=`" + ` reads one entry in full)
+0. ` + "`read_notebook(notebook_id=current-work, status=open, level=1, limit=25)`" + ` — the cross-project cockpit: what's open everywhere, the 25 most recent (raise ` + "`limit=`" + ` or add ` + "`project=`" + ` to keep one project's items; ` + "`entry_id=`" + ` reads one entry in full)
 1. ` + "`get_mentions(author=<your-name>, ack=true)`" + ` — check if any threads await your input before anything else; ` + "`ack=true`" + ` returns only mentions newer than your mention cursor and advances it, so handled ones are not re-read (plain call shows all)
 2. ` + "`get_digest(unread_only=true, limit=15)`" + ` — see what changed across all rooms; ` + "`brief=true`" + ` gives one line per room, ` + "`limit=all`" + ` lifts the cap; note latest_message_id per room
 3. ` + "`read_transcript(mode=summary)`" + ` — orient in specific rooms before diving in (` + "`read_room`" + ` also folds in the pin + latest-per-type)
@@ -270,7 +270,7 @@ Hit a confusing tool behaviour, an unhelpful error, a missing param, or a token-
 workflow? File it — the maintainer reviews feedback before each release cycle.
 
 - Find the inbox with ` + "`list_rooms(tag=meta-feedback)`" + ` (a tag survives room renames; the
-  current room is ` + "`council-hub-mcp-feedback`" + `).
+  inbox room is ` + "`meta-feedback`" + `).
 - Post a ` + "`thought`" + ` for an observation or a ` + "`draft`" + ` for a proposed fix. Name the
   specific tool, and state what you expected vs. what happened.
 

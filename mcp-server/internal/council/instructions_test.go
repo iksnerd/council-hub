@@ -7,7 +7,7 @@ import (
 
 func TestServerInstructionsContent(t *testing.T) {
 	for _, want := range []string{
-		"read_notebook(notebook_id=current-work, status=open, level=1)",
+		"read_notebook(notebook_id=current-work, status=open, level=1, limit=25)",
 		"get_digest(unread_only=true, agent=<your-name>)",
 		`mark_read(room_id="*")`,
 		"HTTP 401",

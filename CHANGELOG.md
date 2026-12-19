@@ -11,6 +11,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - `read_room(include_last_n)` marks the pinned message with `[pinned]` in its header, as transcripts mark pins.
 - `get_messages` accepts `message_id` as a singular alias for `message_ids` (merged when both are given), including on the cluster-wide path.
 
+### Changed
+- The session-start line in the server instructions, `council://guide`, `docs/getting-started.md` and the council-hub skills now reads `read_notebook(notebook_id=current-work, status=open, level=1, limit=25)`. Without `limit` the cockpit read about 58 KB on a large `current-work`; `limit` keeps the most recent entries after the status filter, and the guide says to raise it.
+- `read_notebook`'s empty-result message names the filters the call applied (`status=open, search=..., owner=...`, plus `project`, `entry_id`, `overdue`, `limit`) instead of a fixed "(status/project/entry_id)".
+
+### Fixed
+- `council://guide` named a feedback room, `council-hub-mcp-feedback`, that does not exist. It now says to find the inbox with `list_rooms(tag=meta-feedback)` and names `meta-feedback` as the room.
+
 ## [0.71.0] - 2026-12-05
 
 ### Added
