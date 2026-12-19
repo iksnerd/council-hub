@@ -33,7 +33,9 @@ type SearchMessagesInput struct {
 
 // GetMessagesInput represents the parameters for fetching messages by ID or by room.
 type GetMessagesInput struct {
-	MessageIDs  string     `json:"message_ids"`
+	MessageIDs string `json:"message_ids"`
+	// MessageID is a singular alias for message_ids; both may be given.
+	MessageID   string     `json:"message_id"`
 	RoomID      string     `json:"room_id"`
 	LastN       string     `json:"last_n"`
 	AfterID     string     `json:"after_id"`
@@ -210,6 +212,22 @@ func (r *Registry) handleSearchMessages(ctx context.Context, req *mcp.CallToolRe
 }
 
 func (r *Registry) handleGetMessages(ctx context.Context, req *mcp.CallToolRequest, args GetMessagesInput) (*mcp.CallToolResult, ToolOutput, error) {
+	// Fold the singular alias into message_ids before routing, so the cluster
+	// path (which reads MessageIDs only) sees it too.
+	if args.MessageID != "" {
+		if args.MessageIDs != "" {
+			args.MessageIDs += "," + args.MessageID
+		} else {
+			args.MessageIDs = args.MessageID
+		}
+		args.MessageID = ""
+	}
+	return r.getMessages(ctx, req, args, 0)
+}
+
+// getMessages is handleGetMessages with the number of peers a local fallback
+// could not ask, so a not-found id is not reported as absent from the cluster.
+func (r *Registry) getMessages(ctx context.Context, req *mcp.CallToolRequest, args GetMessagesInput, unreachable int) (*mcp.CallToolResult, ToolOutput, error) {
 	// Default cluster-wide only when fetching by message_ids: those can live on
 	// a peer. Room reads and paged reads are room-scoped and stay local.
 	if args.ClusterWide != "true" {
@@ -218,7 +236,7 @@ func (r *Registry) handleGetMessages(ctx context.Context, req *mcp.CallToolReque
 			func() (*mcp.CallToolResult, ToolOutput, error) {
 				a := args
 				a.ClusterWide = "false"
-				return r.handleGetMessages(ctx, req, a)
+				return r.getMessages(ctx, req, a, r.peersUnreachableAfterFanoutFailure())
 			}); ok {
 			return res, out, err
 		}
@@ -349,7 +367,7 @@ func (r *Registry) handleGetMessages(ctx context.Context, req *mcp.CallToolReque
 
 	if len(messages) == 0 {
 		if len(missing) > 0 {
-			return msg(fmt.Sprintf("No messages found. Not found: %s.", strings.Join(missing, ", ")))
+			return msg("No messages found. " + notFoundText(missing, unreachable))
 		}
 		return msg("No messages found.")
 	}
@@ -361,7 +379,7 @@ func (r *Registry) handleGetMessages(ctx context.Context, req *mcp.CallToolReque
 		fmt.Fprintf(&b, "---\n**#%s** [%s] %s in **%s** (%s):\n\n%s\n\n", m.ID, ts, m.Author, m.RoomID, m.MessageType, council.DisplayContent(m))
 	}
 	if len(missing) > 0 {
-		fmt.Fprintf(&b, "Not found: %s.\n", strings.Join(missing, ", "))
+		b.WriteString(notFoundText(missing, unreachable) + "\n")
 	}
 	if moreCursor != "" {
 		fmt.Fprintf(&b, "(%s)\n", moreCursor)

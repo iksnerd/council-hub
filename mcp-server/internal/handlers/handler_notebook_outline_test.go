@@ -927,3 +927,29 @@ func uniquePrefix(first string, others ...string) string {
 	}
 	return first
 }
+
+// The empty-result message used to hardcode "(status/project/entry_id)" whatever
+// the call passed, so a search or owner miss named filters the caller never set.
+func TestOutlineEmptyResultNamesAppliedFilters(t *testing.T) {
+	reg := setupHandlerTest(t)
+	editNotebook(t, reg, EditNotebookInput{Action: "create", NotebookID: "wl"})
+	mustAddEntry(t, reg, EditNotebookInput{NotebookID: "wl", Kind: "task", Prose: "write the docs", Owner: sp("alice")})
+
+	res, _, _ := reg.handleReadNotebook(context.Background(), nil, ReadNotebookInput{
+		NotebookID: "wl", Status: "open", Search: "nomatch-xyz", Owner: "bob", Level: "1",
+	})
+	text := resultText(res)
+	if !strings.Contains(text, "No entries match the filter") {
+		t.Fatalf("expected the empty-filter message, got: %s", text)
+	}
+	for _, want := range []string{"status=open", "search=nomatch-xyz", "owner=bob"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("message should name %q, got: %s", want, text)
+		}
+	}
+	for _, not := range []string{"project=", "entry_id=", "overdue", "(status/project/entry_id)"} {
+		if strings.Contains(text, not) {
+			t.Errorf("message names a filter that was not applied (%q): %s", not, text)
+		}
+	}
+}

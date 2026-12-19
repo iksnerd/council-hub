@@ -35,7 +35,7 @@ func TestListRoomsStructuredLocal(t *testing.T) {
 			a = rm
 		}
 	}
-	if a.Topic != "Topic A" || a.Project != "sl-proj" || a.Status != "active" || a.Updated == "" {
+	if a.Topic != "Topic A" || a.Project != "sl-proj" || a.Status != "active" || a.Updated != "" {
 		t.Errorf("bad row: %+v", a)
 	}
 	if len(a.Tags) != 2 || a.Tags[0] != "x" || len(a.RelatedRooms) != 1 || a.RelatedRooms[0] != "sl-b" {
@@ -119,5 +119,41 @@ func TestOnlyStructuredToolsAdvertiseOutputSchema(t *testing.T) {
 	res := callTool(t, cs, "load_resources", map[string]any{"uri": "council://guide"})
 	if res.StructuredContent != nil {
 		t.Errorf("text-only tool returned structuredContent: %v", res.StructuredContent)
+	}
+}
+
+// The structured rows follow the description: compact by default, full only
+// with verbose=true.
+func TestListRoomsStructuredCompactByDefault(t *testing.T) {
+	reg := setupHandlerTest(t)
+	mustCreateRoom(t, reg.Server, "cmp-a", withProject("cmp-proj"), withTags("x,y"), withDescription("Topic"))
+	mustPost(t, reg.Server, "cmp-a", "alice", "hello")
+
+	_, out, err := reg.handleListRooms(context.Background(), nil, ListRoomsInput{Project: "cmp-proj"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Rooms) != 1 {
+		t.Fatalf("want 1 room, got %d", len(out.Rooms))
+	}
+	row := out.Rooms[0]
+	if row.Updated != "" {
+		t.Errorf("compact row carries verbose-only fields: %+v", row)
+	}
+	if row.ID != "cmp-a" || row.Topic != "Topic" || row.Status != "active" || row.Project != "cmp-proj" ||
+		len(row.Tags) != 2 || row.LastActivity == "" {
+		t.Errorf("compact fields lost: %+v", row)
+	}
+	b, _ := json.Marshal(out)
+	if strings.Contains(string(b), `"updated"`) {
+		t.Errorf("updated serialized in compact output: %s", b)
+	}
+
+	_, vout, err := reg.handleListRooms(context.Background(), nil, ListRoomsInput{Project: "cmp-proj", Verbose: "true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(vout.Rooms) != 1 || vout.Rooms[0].Updated == "" {
+		t.Errorf("verbose=true must keep updated: %+v", vout.Rooms)
 	}
 }

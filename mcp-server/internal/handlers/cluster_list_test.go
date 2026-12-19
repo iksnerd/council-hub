@@ -512,3 +512,41 @@ func TestHandleListRoomsClusterOlderPeerDegradesWithReadableWarnings(t *testing.
 		t.Errorf("raw exception leaked: %s", text)
 	}
 }
+
+// Cluster merge keeps source_node and the compact fields; the verbose-only
+// fields appear only with verbose=true.
+func TestHandleListRoomsClusterStructuredCompactVsVerbose(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{
+			"results": []map[string]any{{
+				"id": "cs-room", "description": "Topic", "status": "active", "project": "proj",
+				"tags": "a,b", "related_rooms": "other", "updated_at": "2026-04-01T12:00:00",
+				"last_activity": "2026-04-02T10:00:00", "archived_at": "2026-04-03T10:00:00",
+				"source_node": "council_hub@10.0.0.5",
+			}},
+			"warnings": []string{},
+		})
+	}))
+	defer server.Close()
+	reg := &Registry{HTTPClient: &http.Client{Timeout: 5 * time.Second}, PhoenixURL: server.URL}
+
+	_, out, err := reg.handleListRoomsCluster(ListRoomsInput{})
+	if err != nil || len(out.Rooms) != 1 {
+		t.Fatalf("err=%v rooms=%d", err, len(out.Rooms))
+	}
+	row := out.Rooms[0]
+	if row.Updated != "" || row.ArchivedAt == "" {
+		t.Errorf("compact cluster row: updated must be dropped, archived_at kept: %+v", row)
+	}
+	if row.SourceNode != "council_hub@10.0.0.5" || row.LastActivity == "" || len(row.Tags) != 2 || len(row.RelatedRooms) != 1 {
+		t.Errorf("compact fields lost: %+v", row)
+	}
+
+	_, vout, err := reg.handleListRoomsCluster(ListRoomsInput{Verbose: "true"})
+	if err != nil || len(vout.Rooms) != 1 {
+		t.Fatalf("err=%v", err)
+	}
+	if vout.Rooms[0].Updated == "" {
+		t.Errorf("verbose must keep updated: %+v", vout.Rooms[0])
+	}
+}
