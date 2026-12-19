@@ -69,6 +69,9 @@ func TestFindSimilarRoomsNoSignal(t *testing.T) {
 
 func TestFindSimilarRoomsLimit(t *testing.T) {
 	s := setupTestServer(t)
+	// Tags only score when few rooms carry them, so pad the table with rooms
+	// that share nothing with the five matches.
+	seedUnrelatedRooms(t, s, 20, "", "")
 	for i := 0; i < 5; i++ {
 		mustCreateRoom(t, s, strings.Repeat("r", i+1)+"-room", withTags("go,auth,api"))
 	}
@@ -77,7 +80,7 @@ func TestFindSimilarRoomsLimit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FindSimilarRooms error: %v", err)
 	}
-	if len(similar) > 2 {
-		t.Errorf("expected at most 2 results, got %d", len(similar))
+	if len(similar) != 2 {
+		t.Errorf("expected exactly 2 results, got %d", len(similar))
 	}
 }
