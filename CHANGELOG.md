@@ -6,6 +6,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+### Added
+- `search_messages` takes `tags`: a JSON array or one comma-separated string of message-level tags (the `post_to_room` `tags`, not room tags). A message matches only if it carries all of them, and only whole tags match (`meta-feedback` does not find `meta-feedback-old`). It works alone as the only filter, on the keyword, semantic and cluster-wide paths. A peer on an older version ignores the filter, so its rows are filtered on the receiving node with a warning that its list may be incomplete.
+
 ## [0.71.0] - 2026-12-05
 
 ### Added

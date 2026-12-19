@@ -206,6 +206,7 @@ func (r *Registry) RegisterTools() {
 		"query":           prop("string", "Text to find in message content"),
 		"author":          prop("string", authorFilterDesc),
 		"message_type":    prop("string", "Filter by type: message, thought, draft, decision, plan, action, review, critique, synthesis, note. synthesis finds compiled knowledge; plan finds unexecuted work."),
+		"tags":            arrayProp("Message-level tags (as set by post_to_room tags, not room tags), e.g. meta-feedback. A message matches only if it carries ALL given tags; whole tags only, no substrings."),
 		"room_id":         prop("string", "Limit to one room"),
 		"room_ids":        listProp("Room ids to search (instead of room_id)."),
 		"include_related": prop("boolean", "true to add the room's related_rooms to the scope (needs room_id)."),
@@ -227,7 +228,7 @@ func (r *Registry) RegisterTools() {
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
 		Name:        "search_messages",
 		Title:       "Search messages",
-		Description: "Search messages across rooms by keyword, author, type or time. Prefer over read_transcript for cross-room results, rooms with 20+ messages or filtered lookups. Returns snippets with ids; get_messages fetches full bodies. summary_only gives compact rows, include_related widens the scope to related rooms, work_item=ID finds the {wi:ID} token. Semantic search is node-local; peers fall back to keyword with a warning.",
+		Description: "Search messages across rooms by keyword, author, type, message tags or time. Prefer over read_transcript for cross-room results, rooms with 20+ messages or filtered lookups. Returns snippets with ids; get_messages fetches full bodies. summary_only gives compact rows, include_related widens the scope to related rooms, work_item=ID finds the {wi:ID} token. Semantic search is node-local; peers fall back to keyword with a warning.",
 		Annotations: readOnlyAnnotations(),
 		InputSchema: schema(nil, searchProps),
 	}, plainTool(r.handleSearchMessages))

@@ -280,3 +280,37 @@ func TestWrongTypeIsStillRejected(t *testing.T) {
 }
 
 func mustJSON(v any) string { b, _ := json.Marshal(v); return string(b) }
+
+func TestSearchMessagesTagsAcceptsArrayOrCommaString(t *testing.T) {
+	cs, reg := setupIntegrationTest(t)
+	callTool(t, cs, "create_room", map[string]any{"id": "tag-in", "topic": "x"})
+	callTool(t, cs, "post_to_room", map[string]any{"room_id": "tag-in", "author": "a", "message": "both-tags", "tags": []string{"meta-feedback", "tool-bug"}})
+	callTool(t, cs, "post_to_room", map[string]any{"room_id": "tag-in", "author": "a", "message": "one-tag", "tags": "meta-feedback"})
+	_ = reg
+	for name, tags := range map[string]any{"array": []string{"meta-feedback", "tool-bug"}, "csv": "meta-feedback,tool-bug"} {
+		res := callTool(t, cs, "search_messages", map[string]any{"tags": tags, "cluster_wide": false})
+		txt := resultText(res)
+		if res.IsError || !strings.Contains(txt, "both-tags") || strings.Contains(txt, "one-tag") {
+			t.Errorf("%s: want only the message carrying both tags: %s", name, txt)
+		}
+	}
+	if !strings.Contains(strings.ToLower(searchToolDescription(t, cs)), "all given tags") {
+		t.Error("search_messages description must say tags are ANDed")
+	}
+}
+
+func searchToolDescription(t *testing.T, cs *mcp.ClientSession) string {
+	t.Helper()
+	list, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := ""
+	for _, tool := range list.Tools {
+		if tool.Name == "search_messages" {
+			b, _ := json.Marshal(tool.InputSchema)
+			raw = tool.Description + " " + string(b)
+		}
+	}
+	return raw
+}
