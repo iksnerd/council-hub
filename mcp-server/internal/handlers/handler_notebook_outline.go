@@ -598,6 +598,29 @@ func statusWanted(filter, state string) bool {
 	return filter == "" || filter == state
 }
 
+// describeOutlineFilter lists the filters a call applied, as name=value pairs,
+// so an empty result names what the caller set rather than a fixed list.
+func describeOutlineFilter(f council.OutlineFilter) string {
+	var parts []string
+	add := func(name, v string) {
+		if v != "" {
+			parts = append(parts, name+"="+v)
+		}
+	}
+	add("status", f.Status)
+	add("project", f.Project)
+	add("entry_id", f.EntryID)
+	add("owner", f.Owner)
+	add("search", f.Search)
+	if f.Overdue {
+		parts = append(parts, "overdue=true")
+	}
+	if f.Limit > 0 {
+		parts = append(parts, fmt.Sprintf("limit=%d", f.Limit))
+	}
+	return strings.Join(parts, ", ")
+}
+
 func (r *Registry) renderOutline(notebookID string, level int, f council.OutlineFilter) (*mcp.CallToolResult, ToolOutput, error) {
 	if err := r.Server.EnsureCurrentWorkNotebook(notebookID); err != nil {
 		return textResult(fmt.Sprintf("Error: %s", err.Error()))
@@ -643,7 +666,7 @@ func (r *Registry) outlineText(notebookID string, level int, f council.OutlineFi
 
 	if len(entries) == 0 {
 		if filtered && notebook.EntryCount > 0 {
-			b.WriteString("\nNo entries match the filter (status/project/entry_id). Drop a filter to see the rest.\n")
+			fmt.Fprintf(&b, "\nNo entries match the filter (%s). Drop a filter to see the rest.\n", describeOutlineFilter(f))
 			return b.String(), nil
 		}
 		fmt.Fprintf(&b, "\nEmpty notebook. Add entries with edit_notebook(action=add, notebook_id=%s, ref_id=<message_id> or prose=<markdown>).\n", notebook.ID)

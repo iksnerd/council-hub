@@ -70,7 +70,7 @@ func (s *Server) deleteVectorsLocked(table string, ids []string) {
 }
 
 // SearchMessagesSemantic finds messages similar to the query vector.
-func (s *Server) SearchMessagesSemantic(query string, roomID, project, author, messageType, since, until string, limit int) ([]Message, error) {
+func (s *Server) SearchMessagesSemantic(query string, roomID, project, author, messageType, tags, since, until string, limit int) ([]Message, error) {
 	if s.Embedder == nil {
 		return nil, fmt.Errorf("semantic search unavailable: no embedder configured")
 	}
@@ -156,6 +156,10 @@ func (s *Server) SearchMessagesSemantic(query string, roomID, project, author, m
 	if messageType != "" {
 		where += ` AND m.message_type = ?`
 		args = append(args, messageType)
+	}
+	if c, a := tagsClause("m", tags); c != "" {
+		where += c
+		args = append(args, a...)
 	}
 
 	// A subquery rather than a JOIN: messageColumns is unqualified, and rooms also

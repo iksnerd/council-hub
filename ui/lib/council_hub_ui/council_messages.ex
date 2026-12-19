@@ -60,7 +60,7 @@ defmodule CouncilHubUi.CouncilMessages do
 
   @doc """
   Search messages with optional filters. Mirrors Go SearchMessages().
-  Accepts a map with optional keys: query, author, message_type, room_id, project, limit.
+  Accepts a map with optional keys: query, author, message_type, tags, room_id, project, limit.
   """
   def search_messages(params) when is_map(params) do
     limit = Map.get(params, "limit", 20)
@@ -113,6 +113,21 @@ defmodule CouncilHubUi.CouncilMessages do
         "" -> base
         t -> from([msg: m] in base, where: m.message_type == ^t)
       end
+
+    # Message-level tags (Go tagsClause): msg_tags is a normalized CSV, so each
+    # wanted tag is looked up as ",tag," in ",csv," with instr. Whole tags only,
+    # all of them required, and no LIKE wildcards.
+    base =
+      params
+      |> Map.get("tags")
+      |> wanted_tags()
+      |> Enum.reduce(base, fn tag, acc ->
+        needle = "," <> tag <> ","
+
+        from([msg: m] in acc,
+          where: fragment("instr(',' || COALESCE(?, '') || ',', ?) > 0", m.msg_tags, ^needle)
+        )
+      end)
 
     base =
       case Map.get(params, "room_id") do
@@ -168,6 +183,16 @@ defmodule CouncilHubUi.CouncilMessages do
         limit: ^limit
     )
   end
+
+  defp wanted_tags(csv) when is_binary(csv) do
+    csv
+    |> String.split(",")
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.uniq()
+  end
+
+  defp wanted_tags(_), do: []
 
   @doc "Fetch messages by a list of IDs"
   def get_messages_by_ids(ids) when is_list(ids) do

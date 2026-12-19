@@ -206,6 +206,7 @@ func (r *Registry) RegisterTools() {
 		"query":           prop("string", "Text to find in message content"),
 		"author":          prop("string", authorFilterDesc),
 		"message_type":    prop("string", "Filter by type: message, thought, draft, decision, plan, action, review, critique, synthesis, note. synthesis finds compiled knowledge; plan finds unexecuted work."),
+		"tags":            arrayProp("Message-level tags (as set by post_to_room tags, not room tags), e.g. meta-feedback. A message matches only if it carries ALL given tags; whole tags only, no substrings."),
 		"room_id":         prop("string", "Limit to one room"),
 		"room_ids":        listProp("Room ids to search (instead of room_id)."),
 		"include_related": prop("boolean", "true to add the room's related_rooms to the scope (needs room_id)."),
@@ -227,7 +228,7 @@ func (r *Registry) RegisterTools() {
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
 		Name:        "search_messages",
 		Title:       "Search messages",
-		Description: "Search messages across rooms by keyword, author, type or time. Prefer over read_transcript for cross-room results, rooms with 20+ messages or filtered lookups. Returns snippets with ids; get_messages fetches full bodies. summary_only gives compact rows, include_related widens the scope to related rooms, work_item=ID finds the {wi:ID} token. Semantic search is node-local; peers fall back to keyword with a warning.",
+		Description: "Search messages across rooms by keyword, author, type, message tags or time. Prefer over read_transcript for cross-room results, rooms with 20+ messages or filtered lookups. Returns snippets with ids; get_messages fetches full bodies. summary_only gives compact rows, include_related widens the scope to related rooms, work_item=ID finds the {wi:ID} token. Semantic search is node-local; peers fall back to keyword with a warning.",
 		Annotations: readOnlyAnnotations(),
 		InputSchema: schema(nil, searchProps),
 	}, plainTool(r.handleSearchMessages))
@@ -239,6 +240,7 @@ func (r *Registry) RegisterTools() {
 		Annotations: readOnlyAnnotations(),
 		InputSchema: schema(nil, map[string]map[string]any{
 			"message_ids":  listProp("Message ids: full or unique prefix, e.g. 01a0b156,019ec14a"),
+			"message_id":   prop("string", "Singular alias for message_ids: one id (or a comma list). Merged with message_ids when both are given."),
 			"room_id":      prop("string", "Browse this room (instead of message_ids)"),
 			"last_n":       intMax("Recent messages with room_id (default 10, max 50)", 50),
 			"limit":        intMax("With room_id: alias for last_n; with after_id/before_id: page size (default 50, max 200). The reply gives the next cursor.", 200),
@@ -279,7 +281,7 @@ func (r *Registry) RegisterTools() {
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
 		Name:        "pin_message",
 		Title:       "Pin message",
-		Description: "Pin a message as the room's TL;DR: pinned messages come first in transcript reads. One pin per room; a new pin replaces the old, except another author's pin under 12h old is kept (reported NOT pinned) unless force=true. Pinning an already-pinned message unpins it. On a peer-owned room the pin is forwarded to the owner.",
+		Description: "Pin a message as the room's TL;DR: pinned messages come first in transcript reads. One pin per room; a new pin replaces the old, except another author's pin under 12h old is kept (reported NOT pinned) unless force=true. mode=toggle (default) unpins an already-pinned message; mode=pin never unpins (an already-pinned message is reported \"already pinned\") and mode=unpin never pins (an unpinned message is reported \"not pinned\"). On a peer-owned room a toggle is forwarded to the owner; pin and unpin are refused there with nothing changed.",
 		Annotations: writeAnnotations(false, false),
 		InputSchema: schema([]string{"room_id", "message_id"}, map[string]map[string]any{
 			"room_id":    prop("string", "Target room ID"),

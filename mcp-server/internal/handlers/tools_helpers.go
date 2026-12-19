@@ -118,12 +118,16 @@ func (r *Registry) resolveInto(id *string) error {
 // "message" type (or empty) omits the trailing "(type)" tag. {sha:...} tokens in
 // the body resolve to commit links using the room's repo (empty repo → bare code
 // spans), matching FormatTranscript.
-func appendMessageBlock(b *strings.Builder, ids *council.ShortIDs, id, ts, author, msgType, content, repo, workItems string) {
+func appendMessageBlock(b *strings.Builder, ids *council.ShortIDs, id, ts, author, msgType, content, repo, workItems string, pinned bool) {
 	content = council.ResolveRefs(content, repo, workItems)
+	mark := ""
+	if pinned {
+		mark = " [pinned]"
+	}
 	if msgType != "" && msgType != "message" {
-		fmt.Fprintf(b, "\n**[#%s %s] %s (%s):**\n%s\n", ids.Of(id), ts, author, msgType, content)
+		fmt.Fprintf(b, "\n**[#%s %s] %s (%s)%s:**\n%s\n", ids.Of(id), ts, author, msgType, mark, content)
 	} else {
-		fmt.Fprintf(b, "\n**[#%s %s] %s:**\n%s\n", ids.Of(id), ts, author, content)
+		fmt.Fprintf(b, "\n**[#%s %s] %s%s:**\n%s\n", ids.Of(id), ts, author, mark, content)
 	}
 }
 
@@ -257,12 +261,22 @@ type ListedRoom struct {
 	RelatedRooms  []string `json:"related_rooms"`
 	PinnedExcerpt string   `json:"pinned_excerpt,omitempty"`
 	SourceNode    string   `json:"source_node,omitempty"`
-	Updated       string   `json:"updated"`
+	Updated       string   `json:"updated,omitempty"`
 	// ArchivedAt is when archive_room last wrote the transcript file; empty if never.
 	ArchivedAt string `json:"archived_at,omitempty"`
 	// LastActivity is the newest message's time; unlike Updated, archiving and
 	// status changes do not move it.
 	LastActivity string `json:"last_activity,omitempty"`
+}
+
+// compactListedRooms drops the field only verbose=true carries (updated), so
+// the structured rows match the compact one-line rendering. archived_at stays:
+// the compact line shows it in the status.
+func compactListedRooms(rows []ListedRoom) []ListedRoom {
+	for i := range rows {
+		rows[i].Updated = ""
+	}
+	return rows
 }
 
 // ListRoomsOutput is list_rooms' structured output. OmittedResolved counts the

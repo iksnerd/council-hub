@@ -54,7 +54,11 @@ func (r *Registry) handleGetMessagesCluster(args GetMessagesInput) (*mcp.CallToo
 	if err != nil {
 		if len(results) > 0 {
 			warnings = append(warnings, fmt.Sprintf("peer fan-out unavailable: %s", err.Error()))
-			return r.renderClusterMessages(results, warnings, nil)
+			var missing []string
+			if args.MessageIDs != "" {
+				missing = missingClusterIDs(splitIDList(args.MessageIDs), results)
+			}
+			return r.renderClusterMessages(results, warnings, missing, r.peersUnreachableAfterFanoutFailure())
 		}
 		return nil, ToolOutput{}, clusterErr("get_messages", err)
 	}
@@ -71,17 +75,21 @@ func (r *Registry) handleGetMessagesCluster(args GetMessagesInput) (*mcp.CallToo
 		missing = missingClusterIDs(splitIDList(args.MessageIDs), results)
 	}
 
+	// Each warning is a peer that errored or did not answer; peers the cluster
+	// manager knows but has not connected cannot have answered either.
+	unreachable := len(warnings) + len(r.clusterNodeCount().missing)
+
 	if len(results) == 0 {
 		var b strings.Builder
 		b.WriteString("No messages found on any cluster node.")
 		if len(missing) > 0 {
-			fmt.Fprintf(&b, " Not found: %s.", strings.Join(missing, ", "))
+			b.WriteString(" " + notFoundText(missing, unreachable))
 		}
 		formatClusterWarnings(&b, warnings)
 		return msg(b.String())
 	}
 
-	return r.renderClusterMessages(results, warnings, missing)
+	return r.renderClusterMessages(results, warnings, missing, unreachable)
 }
 
 // missingClusterIDs returns the requested ids no node returned. A requested id
@@ -108,7 +116,7 @@ func missingClusterIDs(requested []string, results []ClusterSearchResult) []stri
 	return missing
 }
 
-func (r *Registry) renderClusterMessages(results []ClusterSearchResult, warnings []string, missing []string) (*mcp.CallToolResult, ToolOutput, error) {
+func (r *Registry) renderClusterMessages(results []ClusterSearchResult, warnings []string, missing []string, unreachable int) (*mcp.CallToolResult, ToolOutput, error) {
 	msg := textResult
 	var b strings.Builder
 	fmt.Fprintf(&b, "Found %d message(s) across cluster:\n\n", len(results))
@@ -121,10 +129,35 @@ func (r *Registry) renderClusterMessages(results []ClusterSearchResult, warnings
 	}
 
 	if len(missing) > 0 {
-		fmt.Fprintf(&b, "Not found: %s.\n", strings.Join(missing, ", "))
+		b.WriteString(notFoundText(missing, unreachable) + "\n")
 	}
 	formatClusterWarnings(&b, warnings)
 	return msg(b.String())
+}
+
+// notFoundText names the requested ids no node returned. When peers did not
+// answer it says so: an id is only absent if every node was asked.
+func notFoundText(missing []string, unreachable int) string {
+	s := "Not found: " + strings.Join(missing, ", ")
+	if unreachable > 0 {
+		s += fmt.Sprintf(" (not on this node; %d peer(s) unreachable, so it may live there)", unreachable)
+	}
+	return s + "."
+}
+
+// peersUnreachableAfterFanoutFailure counts the peers a failed fan-out could
+// not have asked: every connected peer plus every known-but-not-connected one,
+// and at least one (the call failed, or the node count is unknown).
+func (r *Registry) peersUnreachableAfterFanoutFailure() int {
+	c := r.clusterNodeCount()
+	n := len(c.missing)
+	if c.Peers() {
+		n += c.n - 1
+	}
+	if n < 1 {
+		n = 1
+	}
+	return n
 }
 
 func (r *Registry) handleGetDigestCluster(args DigestInput) (*mcp.CallToolResult, ToolOutput, error) {
@@ -607,7 +640,7 @@ func (r *Registry) handleReadRoomClusterWithMessages(args ReadRoomInput) (*mcp.C
 				if len(ts) > 19 {
 					ts = ts[:19]
 				}
-				appendMessageBlock(&b, remoteIDs, m.ID, ts, m.Author, m.MessageType, council.DisplayContent(mapClusterMessage(m)), room.Repo, room.WorkItems)
+				appendMessageBlock(&b, remoteIDs, m.ID, ts, m.Author, m.MessageType, council.DisplayContent(mapClusterMessage(m)), room.Repo, room.WorkItems, m.Pinned)
 			}
 		}
 	}
@@ -755,7 +788,7 @@ func (r *Registry) handleSearchMessagesCluster(args SearchMessagesInput) (*mcp.C
 				limit = 20
 			}
 		}
-		local, err := r.Server.SearchMessagesByWorkItem(args.WorkItem, args.Query, args.Author, args.MessageType, effectiveRoomIDs, args.Project, args.Since, args.Until, limit)
+		local, err := r.Server.SearchMessagesByWorkItem(args.WorkItem, args.Query, args.Author, args.MessageType, args.Tags, effectiveRoomIDs, args.Project, args.Since, args.Until, limit)
 		if err == nil {
 			for _, m := range local {
 				results = append(results, clusterMessageFromLocal(m))
@@ -767,6 +800,7 @@ func (r *Registry) handleSearchMessagesCluster(args SearchMessagesInput) (*mcp.C
 		"query":        args.Query,
 		"author":       args.Author,
 		"message_type": args.MessageType,
+		"tags":         args.Tags,
 		"room_id":      args.RoomID,
 		"room_ids":     args.RoomIDs,
 		"project":      args.Project,
@@ -1205,6 +1239,9 @@ func (r *Registry) renderClusterRooms(args ListRoomsInput, results []ClusterRoom
 	listed := make([]ListedRoom, 0, len(results))
 	for _, rm := range results {
 		listed = append(listed, listedRoomFromCluster(rm))
+	}
+	if !useVerbose {
+		listed = compactListedRooms(listed)
 	}
 	out := newListRoomsOutput(listed, warnings)
 	out.OmittedResolved = omittedResolved
