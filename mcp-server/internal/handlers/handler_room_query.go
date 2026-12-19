@@ -227,6 +227,9 @@ func (r *Registry) handleListRooms(ctx context.Context, req *mcp.CallToolRequest
 		}
 		listed = append(listed, lr)
 	}
+	if !useVerbose {
+		listed = compactListedRooms(listed)
+	}
 	out := newListRoomsOutput(listed, nil)
 	out.OmittedResolved = omittedResolved
 	return listRoomsResult(b.String(), out)
