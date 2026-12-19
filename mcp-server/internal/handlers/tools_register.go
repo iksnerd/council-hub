@@ -157,7 +157,7 @@ func (r *Registry) RegisterTools() {
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
 		Name:        "update_room",
 		Title:       "Update room",
-		Description: "Patch a room's metadata; only provided fields change. Returns the full updated room. room_ids patches several rooms and where_project every room in a project; add_tags/remove_tags edit tags without overwriting them. update_room for a few rooms; bulk_visibility for all/project; status changes go through signal_status. Hub-managed tags (stale, stale-plan, stale-pin, needs-synthesis, unpinned-synthesis, incoherent, resolved, synthesis-complete) are set by the Knowledge Linter and room status and are ignored here; the janitor strips status tags that contradict the room.",
+		Description: "Patch a room's metadata; only provided fields change. Returns the full updated room. room_ids patches several rooms and where_project every room in a project; add_tags/remove_tags edit tags without overwriting them. update_room for a few rooms; bulk_visibility for all/project; status changes go through signal_status. Hub-managed tags (stale, stale-plan, stale-pin, needs-synthesis, unpinned-synthesis, incoherent, resolved, synthesis-complete) are set by the Knowledge Linter and room status and are ignored here; the janitor strips status tags that contradict the room. Works on peer-owned rooms: forwarded to the owner, which applies its own rules (a batch reports each room; visibility=private makes the room node-local on the owner).",
 		Annotations: writeAnnotations(true, false),
 		InputSchema: schema([]string{}, map[string]map[string]any{
 			"room_id":           prop("string", "Target room ID (single room)"),

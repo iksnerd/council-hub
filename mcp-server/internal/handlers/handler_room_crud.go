@@ -594,21 +594,95 @@ func (r *Registry) handleUpdateRoom(ctx context.Context, req *mcp.CallToolReques
 		return msg("Error: room_id, room_ids, or where_project is required.")
 	}
 
-	if args.RelatedRooms != "" && args.AddRelatedRooms != "" {
-		return msg("Error: pass either related_rooms (replace the whole list) or add_related_rooms (merge), not both.")
-	}
-
-	if args.Topic == "" && args.Project == "" && args.TechStack == "" && args.Tags == "" && args.AddTags == "" && args.RemoveTags == "" && args.SystemPrompt == "" && args.RelatedRooms == "" && args.AddRelatedRooms == "" && args.Visibility == "" && args.Repo == "" && args.WorkItems == "" {
-		return msg("Error: at least one field to update must be provided (topic, project, tech_stack, tags, add_tags, remove_tags, system_prompt, related_rooms, add_related_rooms, visibility, repo, work_items).")
-	}
-
-	if err := validateWorkItems(args.WorkItems); err != nil {
-		return msg("Error: " + err.Error())
+	if emsg := validateRoomPatch(args); emsg != "" {
+		return msg("Error: " + emsg)
 	}
 
 	// Hub-managed tags (linter flags, status mirrors) cannot be set by hand. remove_tags
 	// stays open so a wrong flag can still be cleared. A `tags` overwrite carries the
 	// room's current linter flags over, since they describe live state, not the caller's labels.
+	// A peer-owned room gets the caller's input untouched (peerArgs): the owner
+	// applies its own validation, so the sender must not pre-filter anything.
+	peerArgs := args
+	args, overwrite, note := normalizeRoomPatch(args)
+
+	fieldsLabel := roomPatchFieldsLabel(args)
+
+	var b strings.Builder
+	var patchedHere, patchedPeer, failed []string
+	forwarded := false
+	for _, id := range ids {
+		// A room that is not on this node but is owned by a peer is patched on
+		// the owner, like post_to_room, pin_message and signal_status do.
+		if _, gerr := r.Server.GetRoom(id); gerr != nil {
+			if owner, lerr := r.locateRoomOwner(id); lerr == nil && owner != "" {
+				forwarded = true
+				text, ok, ownerNote := r.forwardRoomPatch(owner, id, peerArgs, len(ids) == 1)
+				b.WriteString(text)
+				if !strings.HasSuffix(text, "\n") {
+					b.WriteString("\n")
+				}
+				if ok {
+					patchedPeer = append(patchedPeer, id+" (on "+owner+")")
+					if note == "" {
+						note = ownerNote
+					}
+				} else {
+					failed = append(failed, id+" (on "+owner+")")
+				}
+				continue
+			}
+		}
+		text, ok := r.applyRoomPatch(id, args, overwrite, fieldsLabel)
+		b.WriteString(text)
+		if ok {
+			patchedHere = append(patchedHere, id)
+		} else {
+			failed = append(failed, id)
+		}
+	}
+
+	// One line per outcome class, so a batch that touched several nodes (or
+	// failed on one) never leaves a partial result unreported.
+	if forwarded && len(ids) > 1 {
+		fmt.Fprintf(&b, "\n**Summary:** patched here: %s; patched on peers: %s; failed (nothing changed on these): %s.\n",
+			listOrNone(patchedHere), listOrNone(patchedPeer), listOrNone(failed))
+	}
+
+	// For single-room updates, append current state (backward-compatible behaviour)
+	if len(ids) == 1 && !forwarded {
+		b.WriteString(r.roomStateBlock(ids[0]))
+	}
+
+	return msg(strings.TrimRight(b.String(), "\n") + note)
+}
+
+func listOrNone(l []string) string {
+	if len(l) == 0 {
+		return "none"
+	}
+	return strings.Join(l, ", ")
+}
+
+// validateRoomPatch checks a patch's shape and returns the error text, or "".
+// The owner runs it too, so a forwarded patch is judged by the owner's rules.
+func validateRoomPatch(args UpdateRoomInput) string {
+	if args.RelatedRooms != "" && args.AddRelatedRooms != "" {
+		return "pass either related_rooms (replace the whole list) or add_related_rooms (merge), not both."
+	}
+	if args.Topic == "" && args.Project == "" && args.TechStack == "" && args.Tags == "" && args.AddTags == "" && args.RemoveTags == "" && args.SystemPrompt == "" && args.RelatedRooms == "" && args.AddRelatedRooms == "" && args.Visibility == "" && args.Repo == "" && args.WorkItems == "" {
+		return "at least one field to update must be provided (topic, project, tech_stack, tags, add_tags, remove_tags, system_prompt, related_rooms, add_related_rooms, visibility, repo, work_items)."
+	}
+	if err := validateWorkItems(args.WorkItems); err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
+// normalizeRoomPatch applies the owner-side input rules: hub-managed tags are
+// dropped from tags/add_tags (remove_tags stays open). overwrite reports a
+// `tags` replacement, which carries the room's linter flags over.
+func normalizeRoomPatch(args UpdateRoomInput) (UpdateRoomInput, bool, string) {
 	note := ""
 	overwrite := args.Tags != ""
 	var removedAll []string
@@ -621,7 +695,11 @@ func (r *Registry) handleUpdateRoom(ctx context.Context, req *mcp.CallToolReques
 	if len(removedAll) > 0 {
 		note = managedTagsNote(removedAll)
 	}
+	return args, overwrite, note
+}
 
+// roomPatchFieldsLabel lists the fields a patch sets, for the reply.
+func roomPatchFieldsLabel(args UpdateRoomInput) string {
 	var updated []string
 	if args.Topic != "" {
 		updated = append(updated, "topic")
@@ -659,97 +737,104 @@ func (r *Registry) handleUpdateRoom(ctx context.Context, req *mcp.CallToolReques
 	if args.WorkItems != "" {
 		updated = append(updated, "work_items")
 	}
-	fieldsLabel := strings.Join(updated, ", ")
+	return strings.Join(updated, ", ")
+}
 
+// applyRoomPatch applies one already-normalised patch to a room on this node and
+// returns the reply text for it. ok is false when any step failed. Shared by the
+// local loop and the internal endpoint a peer forwards to, so both apply the
+// same rules.
+func (r *Registry) applyRoomPatch(id string, args UpdateRoomInput, overwrite bool, fieldsLabel string) (string, bool) {
 	var b strings.Builder
-	for _, id := range ids {
-		related := args.RelatedRooms
-		var before []string
-		if args.RelatedRooms != "" || args.AddRelatedRooms != "" {
-			if cur, gerr := r.Server.GetRoom(id); gerr == nil {
-				before = splitIDList(cur.RelatedRooms)
-				if args.AddRelatedRooms != "" {
-					related = council.MergeRelated(cur, args.AddRelatedRooms)
-				}
-			} else if args.AddRelatedRooms != "" {
-				related = args.AddRelatedRooms
+	related := args.RelatedRooms
+	var before []string
+	if args.RelatedRooms != "" || args.AddRelatedRooms != "" {
+		if cur, gerr := r.Server.GetRoom(id); gerr == nil {
+			before = splitIDList(cur.RelatedRooms)
+			if args.AddRelatedRooms != "" {
+				related = council.MergeRelated(cur, args.AddRelatedRooms)
 			}
-		}
-		tags := args.Tags
-		if overwrite && tags != "" {
-			if cur, gerr := r.Server.GetRoom(id); gerr == nil {
-				for _, lt := range council.LinterTagsIn(cur.Tags) {
-					tags += "," + lt
-				}
-			}
-		}
-		if err := r.Server.UpdateRoom(id, args.Topic, args.Project, args.TechStack, tags, args.AddTags, args.RemoveTags, args.SystemPrompt, related); err != nil {
-			fmt.Fprintf(&b, "Error updating '%s': %s\n", id, err.Error())
-			continue
-		}
-		if args.Visibility != "" {
-			if err := r.Server.SetVisibility(id, args.Visibility); err != nil {
-				fmt.Fprintf(&b, "Error setting visibility on '%s': %s\n", id, err.Error())
-				continue
-			}
-		}
-		if args.Repo != "" {
-			if err := r.Server.SetRepo(id, args.Repo); err != nil {
-				fmt.Fprintf(&b, "Error setting repo on '%s': %s\n", id, err.Error())
-				continue
-			}
-		}
-		if args.WorkItems != "" {
-			if err := r.Server.SetWorkItems(id, args.WorkItems); err != nil {
-				fmt.Fprintf(&b, "Error setting work_items on '%s': %s\n", id, err.Error())
-				continue
-			}
-		}
-		r.Server.Logger.Info("Room updated", "room_id", id, "fields", fieldsLabel)
-		fmt.Fprintf(&b, "Room '%s' updated: %s.\n", id, fieldsLabel)
-		if args.RelatedRooms != "" {
-			var afterIDs []string
-			for _, ref := range council.ParseRelated(args.RelatedRooms) {
-				afterIDs = append(afterIDs, ref.ID)
-			}
-			if removed := subtractIDs(before, afterIDs); len(removed) > 0 {
-				fmt.Fprintf(&b, "Removed related rooms: %s. related_rooms replaces the whole list; use add_related_rooms to merge instead.\n", strings.Join(removed, ", "))
-			}
-			fmt.Fprintf(&b, "Related rooms now: %s\n", council.FormatRelated(council.ParseRelated(args.RelatedRooms)))
-			b.WriteString(r.danglingRelatedWarning(args.RelatedRooms))
 		} else if args.AddRelatedRooms != "" {
-			fmt.Fprintf(&b, "Related rooms now: %s\n", related)
-			b.WriteString(r.danglingRelatedWarning(args.AddRelatedRooms))
+			related = args.AddRelatedRooms
 		}
 	}
-
-	// For single-room updates, append current state (backward-compatible behaviour)
-	if len(ids) == 1 {
-		if room, err := r.Server.GetRoom(ids[0]); err == nil {
-			fmt.Fprintf(&b, "\n**Current state:**")
-			if room.Description != "" {
-				fmt.Fprintf(&b, "\n- Topic: %s", room.Description)
+	tags := args.Tags
+	if overwrite && tags != "" {
+		if cur, gerr := r.Server.GetRoom(id); gerr == nil {
+			for _, lt := range council.LinterTagsIn(cur.Tags) {
+				tags += "," + lt
 			}
-			if room.Project != "" {
-				fmt.Fprintf(&b, "\n- Project: %s", room.Project)
-			}
-			if room.Tags != "" {
-				fmt.Fprintf(&b, "\n- Tags: %s", room.Tags)
-			}
-			if room.RelatedRooms != "" {
-				fmt.Fprintf(&b, "\n- Related rooms: %s", room.RelatedDisplay())
-			}
-			if room.Repo != "" {
-				fmt.Fprintf(&b, "\n- Repo: %s", room.Repo)
-			}
-			if room.WorkItems != "" {
-				fmt.Fprintf(&b, "\n- Work items: %s", room.WorkItems)
-			}
-			fmt.Fprintf(&b, "\n- Status: %s", room.Status)
 		}
 	}
+	if err := r.Server.UpdateRoom(id, args.Topic, args.Project, args.TechStack, tags, args.AddTags, args.RemoveTags, args.SystemPrompt, related); err != nil {
+		fmt.Fprintf(&b, "Error updating '%s': %s\n", id, err.Error())
+		return b.String(), false
+	}
+	if args.Visibility != "" {
+		if err := r.Server.SetVisibility(id, args.Visibility); err != nil {
+			fmt.Fprintf(&b, "Error setting visibility on '%s': %s\n", id, err.Error())
+			return b.String(), false
+		}
+	}
+	if args.Repo != "" {
+		if err := r.Server.SetRepo(id, args.Repo); err != nil {
+			fmt.Fprintf(&b, "Error setting repo on '%s': %s\n", id, err.Error())
+			return b.String(), false
+		}
+	}
+	if args.WorkItems != "" {
+		if err := r.Server.SetWorkItems(id, args.WorkItems); err != nil {
+			fmt.Fprintf(&b, "Error setting work_items on '%s': %s\n", id, err.Error())
+			return b.String(), false
+		}
+	}
+	r.Server.Logger.Info("Room updated", "room_id", id, "fields", fieldsLabel)
+	fmt.Fprintf(&b, "Room '%s' updated: %s.\n", id, fieldsLabel)
+	if args.RelatedRooms != "" {
+		var afterIDs []string
+		for _, ref := range council.ParseRelated(args.RelatedRooms) {
+			afterIDs = append(afterIDs, ref.ID)
+		}
+		if removed := subtractIDs(before, afterIDs); len(removed) > 0 {
+			fmt.Fprintf(&b, "Removed related rooms: %s. related_rooms replaces the whole list; use add_related_rooms to merge instead.\n", strings.Join(removed, ", "))
+		}
+		fmt.Fprintf(&b, "Related rooms now: %s\n", council.FormatRelated(council.ParseRelated(args.RelatedRooms)))
+		b.WriteString(r.danglingRelatedWarning(args.RelatedRooms))
+	} else if args.AddRelatedRooms != "" {
+		fmt.Fprintf(&b, "Related rooms now: %s\n", related)
+		b.WriteString(r.danglingRelatedWarning(args.AddRelatedRooms))
+	}
+	return b.String(), true
+}
 
-	return msg(strings.TrimRight(b.String(), "\n") + note)
+// roomStateBlock renders a room's current metadata after a single-room update.
+func (r *Registry) roomStateBlock(id string) string {
+	room, err := r.Server.GetRoom(id)
+	if err != nil {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "\n**Current state:**")
+	if room.Description != "" {
+		fmt.Fprintf(&b, "\n- Topic: %s", room.Description)
+	}
+	if room.Project != "" {
+		fmt.Fprintf(&b, "\n- Project: %s", room.Project)
+	}
+	if room.Tags != "" {
+		fmt.Fprintf(&b, "\n- Tags: %s", room.Tags)
+	}
+	if room.RelatedRooms != "" {
+		fmt.Fprintf(&b, "\n- Related rooms: %s", room.RelatedDisplay())
+	}
+	if room.Repo != "" {
+		fmt.Fprintf(&b, "\n- Repo: %s", room.Repo)
+	}
+	if room.WorkItems != "" {
+		fmt.Fprintf(&b, "\n- Work items: %s", room.WorkItems)
+	}
+	fmt.Fprintf(&b, "\n- Status: %s", room.Status)
+	return b.String()
 }
 
 // relatedEcho renders the cleaned related_rooms list back to the caller, so a

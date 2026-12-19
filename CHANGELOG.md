@@ -22,6 +22,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ### Fixed
 - `council://guide` named a feedback room, `council-hub-mcp-feedback`, that does not exist. It now says to find the inbox with `list_rooms(tag=meta-feedback)` and names `meta-feedback` as the room.
 - `get_messages` by id no longer reports an id as plainly "Not found" when a peer did not answer. If a peer was unreachable, errored, or is known but not connected, the text says "not on this node; N peer(s) unreachable, so it may live there". With every peer answering, the text is unchanged.
+- `update_room` on a room owned by a peer node answered "room not found". It now forwards to the owner like `post_to_room`, `pin_message` and `signal_status`, over a new internal endpoint (`/api/internal/update_room`): the owner applies the whole patch with its own rules, and the reply names the node. In a batch (`room_ids`, `where_project`) local rooms are patched here, peer rooms are forwarded one by one, and a summary lists patched here, patched on peers and failed. An owner that is not connected, or runs an older release without the endpoint, is reported as "nothing was changed". `visibility=private` is forwarded and applied on the owner, which makes the room node-local there; the reply says so.
 
 ## [0.71.0] - 2026-12-05
 
