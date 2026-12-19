@@ -239,6 +239,7 @@ func (r *Registry) RegisterTools() {
 		Annotations: readOnlyAnnotations(),
 		InputSchema: schema(nil, map[string]map[string]any{
 			"message_ids":  listProp("Message ids: full or unique prefix, e.g. 01a0b156,019ec14a"),
+			"message_id":   prop("string", "Singular alias for message_ids: one id (or a comma list). Merged with message_ids when both are given."),
 			"room_id":      prop("string", "Browse this room (instead of message_ids)"),
 			"last_n":       intMax("Recent messages with room_id (default 10, max 50)", 50),
 			"limit":        intMax("With room_id: alias for last_n; with after_id/before_id: page size (default 50, max 200). The reply gives the next cursor.", 200),
@@ -279,7 +280,7 @@ func (r *Registry) RegisterTools() {
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
 		Name:        "pin_message",
 		Title:       "Pin message",
-		Description: "Pin a message as the room's TL;DR: pinned messages come first in transcript reads. One pin per room; a new pin replaces the old, except another author's pin under 12h old is kept (reported NOT pinned) unless force=true. Pinning an already-pinned message unpins it. On a peer-owned room the pin is forwarded to the owner.",
+		Description: "Pin a message as the room's TL;DR: pinned messages come first in transcript reads. One pin per room; a new pin replaces the old, except another author's pin under 12h old is kept (reported NOT pinned) unless force=true. mode=toggle (default) unpins an already-pinned message; mode=pin never unpins (an already-pinned message is reported \"already pinned\") and mode=unpin never pins (an unpinned message is reported \"not pinned\"). On a peer-owned room a toggle is forwarded to the owner; pin and unpin are refused there with nothing changed.",
 		Annotations: writeAnnotations(false, false),
 		InputSchema: schema([]string{"room_id", "message_id"}, map[string]map[string]any{
 			"room_id":    prop("string", "Target room ID"),

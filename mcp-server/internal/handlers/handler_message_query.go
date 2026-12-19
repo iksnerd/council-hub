@@ -32,7 +32,9 @@ type SearchMessagesInput struct {
 
 // GetMessagesInput represents the parameters for fetching messages by ID or by room.
 type GetMessagesInput struct {
-	MessageIDs  string     `json:"message_ids"`
+	MessageIDs string `json:"message_ids"`
+	// MessageID is a singular alias for message_ids; both may be given.
+	MessageID   string     `json:"message_id"`
 	RoomID      string     `json:"room_id"`
 	LastN       string     `json:"last_n"`
 	AfterID     string     `json:"after_id"`
@@ -206,6 +208,16 @@ func (r *Registry) handleSearchMessages(ctx context.Context, req *mcp.CallToolRe
 }
 
 func (r *Registry) handleGetMessages(ctx context.Context, req *mcp.CallToolRequest, args GetMessagesInput) (*mcp.CallToolResult, ToolOutput, error) {
+	// Fold the singular alias into message_ids before routing, so the cluster
+	// path (which reads MessageIDs only) sees it too.
+	if args.MessageID != "" {
+		if args.MessageIDs != "" {
+			args.MessageIDs += "," + args.MessageID
+		} else {
+			args.MessageIDs = args.MessageID
+		}
+		args.MessageID = ""
+	}
 	// Default cluster-wide only when fetching by message_ids: those can live on
 	// a peer. Room reads and paged reads are room-scoped and stay local.
 	if args.ClusterWide != "true" {

@@ -118,12 +118,16 @@ func (r *Registry) resolveInto(id *string) error {
 // "message" type (or empty) omits the trailing "(type)" tag. {sha:...} tokens in
 // the body resolve to commit links using the room's repo (empty repo → bare code
 // spans), matching FormatTranscript.
-func appendMessageBlock(b *strings.Builder, ids *council.ShortIDs, id, ts, author, msgType, content, repo, workItems string) {
+func appendMessageBlock(b *strings.Builder, ids *council.ShortIDs, id, ts, author, msgType, content, repo, workItems string, pinned bool) {
 	content = council.ResolveRefs(content, repo, workItems)
+	mark := ""
+	if pinned {
+		mark = " [pinned]"
+	}
 	if msgType != "" && msgType != "message" {
-		fmt.Fprintf(b, "\n**[#%s %s] %s (%s):**\n%s\n", ids.Of(id), ts, author, msgType, content)
+		fmt.Fprintf(b, "\n**[#%s %s] %s (%s)%s:**\n%s\n", ids.Of(id), ts, author, msgType, mark, content)
 	} else {
-		fmt.Fprintf(b, "\n**[#%s %s] %s:**\n%s\n", ids.Of(id), ts, author, content)
+		fmt.Fprintf(b, "\n**[#%s %s] %s%s:**\n%s\n", ids.Of(id), ts, author, mark, content)
 	}
 }
 

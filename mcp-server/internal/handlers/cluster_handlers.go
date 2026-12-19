@@ -530,7 +530,7 @@ func (r *Registry) handleReadRoomClusterWithMessages(args ReadRoomInput) (*mcp.C
 				if len(ts) > 19 {
 					ts = ts[:19]
 				}
-				appendMessageBlock(&b, remoteIDs, m.ID, ts, m.Author, m.MessageType, council.DisplayContent(mapClusterMessage(m)), room.Repo, room.WorkItems)
+				appendMessageBlock(&b, remoteIDs, m.ID, ts, m.Author, m.MessageType, council.DisplayContent(mapClusterMessage(m)), room.Repo, room.WorkItems, m.Pinned)
 			}
 		}
 	}

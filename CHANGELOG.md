@@ -6,6 +6,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+### Added
+- `pin_message` takes an optional `mode`: `pin`, `unpin` or `toggle` (default, the old behaviour). `pin` on an already-pinned message reports "already pinned" and `unpin` on an unpinned one reports "not pinned"; neither flips the state. The state check and the write share one lock. On a peer-owned room only `toggle` is forwarded; `pin` and `unpin` return an error that nothing was changed, because the forwarded call carries no mode.
+- `read_room(include_last_n)` marks the pinned message with `[pinned]` in its header, as transcripts mark pins.
+- `get_messages` accepts `message_id` as a singular alias for `message_ids` (merged when both are given), including on the cluster-wide path.
+
 ## [0.71.0] - 2026-12-05
 
 ### Added
