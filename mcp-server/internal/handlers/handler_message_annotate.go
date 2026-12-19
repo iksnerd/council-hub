@@ -20,6 +20,9 @@ type PinMessageInput struct {
 	// Author is who is pinning; it defaults to the client name given at initialize,
 	// like post_to_room. The fresh-pin rule compares it with the current pin's author.
 	Author string `json:"author"`
+	// Mode is "pin", "unpin" or "toggle" (the default). pin and unpin are
+	// idempotent: they never undo themselves on a repeat call.
+	Mode string `json:"mode"`
 }
 
 // ReactInput represents the parameters for adding/removing a reaction.
@@ -41,12 +44,25 @@ func (r *Registry) handlePinMessage(ctx context.Context, req *mcp.CallToolReques
 	if args.Author == "" {
 		args.Author = clientIdentity(req)
 	}
+	mode := strings.ToLower(strings.TrimSpace(args.Mode))
+	switch mode {
+	case "":
+		mode = council.PinModeToggle
+	case council.PinModeToggle, council.PinModePin, council.PinModeUnpin:
+	default:
+		return msg(fmt.Sprintf("Error: mode must be pin, unpin or toggle, got %q. Nothing was changed.", args.Mode))
+	}
 	// A room on a peer: forward to the owner and say so, rather than failing
 	// locally and leaving the caller to guess where the write went.
 	if _, gerr := r.Server.GetRoom(args.RoomID); gerr != nil {
 		if owner, lerr := r.locateRoomOwner(args.RoomID); lerr == nil && owner != "" {
 			if offline := r.ownerOfflineError(args.RoomID, owner); offline != "" {
 				return msg(offline)
+			}
+			// The forwarded call is a toggle and carries no mode: refuse rather
+			// than flip a pin the caller asked to set or clear.
+			if mode != council.PinModeToggle {
+				return msg(fmt.Sprintf("Error: room '%s' lives on cluster node '%s', and a forwarded pin cannot carry mode=%s (it always toggles). Nothing was changed. Use mode=toggle, or run pin_message from a session on that node.", args.RoomID, owner, mode))
 			}
 			out, perr := r.proxyPinMessage(owner, args.RoomID, args.MessageID, args.Force, args.Author)
 			if errors.Is(perr, errPeerLacksEndpoint) {
@@ -76,11 +92,14 @@ func (r *Registry) handlePinMessage(ctx context.Context, req *mcp.CallToolReques
 		args.MessageID = resolved
 	}
 
-	if kept := r.pinGuard(args.RoomID, args.MessageID, args.Force, args.Author); kept != nil {
-		return msg(pinRefusalText(kept, args.RoomID, args.MessageID))
+	// An unpin never replaces anything, so the fresh-pin guard does not apply.
+	if mode != council.PinModeUnpin {
+		if kept := r.pinGuard(args.RoomID, args.MessageID, args.Force, args.Author); kept != nil {
+			return msg(pinRefusalText(kept, args.RoomID, args.MessageID))
+		}
 	}
 
-	pinned, err := r.Server.PinMessage(args.RoomID, args.MessageID)
+	pinned, _, changed, err := r.Server.PinMessageMode(args.RoomID, args.MessageID, mode)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			// The message may be missing because the whole room is on a peer —
@@ -92,6 +111,13 @@ func (r *Registry) handlePinMessage(ctx context.Context, req *mcp.CallToolReques
 		return msg(fmt.Sprintf("Error: %s", err.Error()))
 	}
 
+	if !changed {
+		state := "not pinned"
+		if pinned {
+			state = "already pinned"
+		}
+		return msg(fmt.Sprintf("Message #%.8s is %s in room '%s' (mode=%s); nothing was changed.", args.MessageID, state, args.RoomID, mode))
+	}
 	if pinned {
 		r.Server.Logger.Info("Message pinned", "id", args.MessageID, "room", args.RoomID)
 		return msg(fmt.Sprintf("Message #%.8s pinned in room '%s'. It will appear first in transcripts.", args.MessageID, args.RoomID))
