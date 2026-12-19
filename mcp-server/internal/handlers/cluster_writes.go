@@ -25,6 +25,7 @@ const (
 	internalPostPath   = "/api/internal/post_to_room"
 	internalStatusPath = "/api/internal/signal_status"
 	internalPinPath    = "/api/internal/pin_message"
+	internalUpdatePath = "/api/internal/update_room"
 )
 
 // internalPostRequest is the body forwarded to a peer node's internal write endpoint.
