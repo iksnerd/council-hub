@@ -18,6 +18,28 @@ defmodule CouncilHubUi.ClusterTest do
       assert result.warnings == []
     end
 
+    test "tags match whole message tags and all of them are required" do
+      room = create_room(%{id: "cluster-tags"})
+      create_message(%{room_id: room.id, content: "both", msg_tags: "meta-feedback,tool-bug"})
+      create_message(%{room_id: room.id, content: "one", msg_tags: "meta-feedback"})
+      create_message(%{room_id: room.id, content: "lookalike", msg_tags: "meta-feedback-old"})
+      create_message(%{room_id: room.id, content: "untagged"})
+
+      contents = fn tags ->
+        %{"room_id" => "cluster-tags", "tags" => tags, "limit" => 20}
+        |> Cluster.search_messages()
+        |> Map.fetch!(:results)
+        |> Enum.map(& &1.content)
+        |> Enum.sort()
+      end
+
+      assert contents.("meta-feedback") == ["both", "one"]
+      assert contents.("meta-feedback, tool-bug") == ["both"]
+      assert contents.("meta") == []
+      assert contents.("meta%") == []
+      assert length(contents.("")) == 4
+    end
+
     test "respects limit" do
       room = create_room(%{id: "cluster-limit"})
       for i <- 1..5, do: create_message(%{room_id: room.id, content: "msg #{i}"})

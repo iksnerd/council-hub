@@ -711,7 +711,7 @@ func (r *Registry) handleSearchMessagesCluster(args SearchMessagesInput) (*mcp.C
 				limit = 20
 			}
 		}
-		local, err := r.Server.SearchMessagesByWorkItem(args.WorkItem, args.Query, args.Author, args.MessageType, effectiveRoomIDs, args.Project, args.Since, args.Until, limit)
+		local, err := r.Server.SearchMessagesByWorkItem(args.WorkItem, args.Query, args.Author, args.MessageType, args.Tags, effectiveRoomIDs, args.Project, args.Since, args.Until, limit)
 		if err == nil {
 			for _, m := range local {
 				results = append(results, clusterMessageFromLocal(m))
@@ -723,6 +723,7 @@ func (r *Registry) handleSearchMessagesCluster(args SearchMessagesInput) (*mcp.C
 		"query":        args.Query,
 		"author":       args.Author,
 		"message_type": args.MessageType,
+		"tags":         args.Tags,
 		"room_id":      args.RoomID,
 		"room_ids":     args.RoomIDs,
 		"project":      args.Project,

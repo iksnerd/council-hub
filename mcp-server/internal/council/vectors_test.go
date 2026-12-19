@@ -89,7 +89,7 @@ func TestEmbedAsync(t *testing.T) {
 
 func TestSearchMessagesSemantic_NoEmbedder(t *testing.T) {
 	s := setupTestServer(t)
-	_, err := s.SearchMessagesSemantic("test query", "", "", "", "", "", "", 10)
+	_, err := s.SearchMessagesSemantic("test query", "", "", "", "", "", "", "", 10)
 	if err == nil {
 		t.Fatal("expected error when no embedder configured")
 	}
@@ -113,7 +113,7 @@ func TestSearchMessagesSemantic_WithMock(t *testing.T) {
 	// Set up mock embedder that returns the "near" vector for any query
 	s.Embedder = &mockEmbedder{vec: nearVec}
 
-	messages, err := s.SearchMessagesSemantic("authentication", "", "", "", "", "", "", 10)
+	messages, err := s.SearchMessagesSemantic("authentication", "", "", "", "", "", "", "", 10)
 	if err != nil {
 		t.Fatalf("SearchMessagesSemantic failed: %v", err)
 	}
@@ -143,26 +143,26 @@ func TestSearchMessagesSemantic_WithFilters(t *testing.T) {
 	s.Embedder = &mockEmbedder{vec: vec}
 
 	// Filter by room
-	messages, _ := s.SearchMessagesSemantic("auth", "room-a", "", "", "", "", "", 10)
+	messages, _ := s.SearchMessagesSemantic("auth", "room-a", "", "", "", "", "", "", 10)
 	if len(messages) != 1 || messages[0].ID != id1 {
 		t.Errorf("room filter failed: expected 1 result from room-a, got %d", len(messages))
 	}
 
 	// Filter by author
-	messages, _ = s.SearchMessagesSemantic("auth", "", "", "bob", "", "", "", 10)
+	messages, _ = s.SearchMessagesSemantic("auth", "", "", "bob", "", "", "", "", 10)
 	if len(messages) != 1 || messages[0].ID != id2 {
 		t.Errorf("author filter failed: expected 1 result from bob, got %d", len(messages))
 	}
 
 	// Filter by message type
-	messages, _ = s.SearchMessagesSemantic("auth", "", "", "", "decision", "", "", 10)
+	messages, _ = s.SearchMessagesSemantic("auth", "", "", "", "decision", "", "", "", 10)
 	if len(messages) != 1 || messages[0].ID != id2 {
 		t.Errorf("type filter failed: expected 1 result with type=decision, got %d", len(messages))
 	}
 
 	// Filter by project. messages and rooms both have an `id` column, so this
 	// path must not produce an ambiguous-column query.
-	messages, err := s.SearchMessagesSemantic("auth", "", "proj-a", "", "", "", "", 10)
+	messages, err := s.SearchMessagesSemantic("auth", "", "proj-a", "", "", "", "", "", 10)
 	if err != nil {
 		t.Fatalf("project filter errored: %v", err)
 	}
@@ -183,7 +183,7 @@ func TestBackfillEmbeddings(t *testing.T) {
 	s.BackfillEmbeddings(context.Background())
 
 	// Verify vectors were created by searching
-	messages, err := s.SearchMessagesSemantic("anything", "", "", "", "", "", "", 10)
+	messages, err := s.SearchMessagesSemantic("anything", "", "", "", "", "", "", "", 10)
 	if err != nil {
 		t.Fatalf("search after backfill failed: %v", err)
 	}
@@ -422,5 +422,24 @@ func TestEmbeddingCoverageCountsOnlyLiveMessages(t *testing.T) {
 	msgTotal, msgIndexed, _, _ := s.EmbeddingCoverage()
 	if msgTotal != 2 || msgIndexed != 1 {
 		t.Fatalf("expected messages 1/2 (live heads only), got %d/%d", msgIndexed, msgTotal)
+	}
+}
+
+func TestSearchMessagesSemantic_TagsFilter(t *testing.T) {
+	s := setupTestServer(t)
+	s.CreateRoom("room-t", "Room T", "proj", "", "", "", "")
+	vec := makeVec(0.1)
+	tagged, _, _ := s.PostMessageOpts("room-t", "alice", "auth stuff", "note", "", "", "", PostOptions{Tags: "meta-feedback,x"})
+	other, _, _ := s.PostMessageOpts("room-t", "alice", "auth other", "note", "", "", "", PostOptions{Tags: "meta-feedback-old"})
+	_ = s.StoreVector("message_vectors", tagged, vec)
+	_ = s.StoreVector("message_vectors", other, vec)
+	s.Embedder = &mockEmbedder{vec: vec}
+
+	got, err := s.SearchMessagesSemantic("auth", "", "", "", "", "meta-feedback", "", "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ID != tagged {
+		t.Errorf("semantic search must apply the tags filter to whole tags, got %d results", len(got))
 	}
 }

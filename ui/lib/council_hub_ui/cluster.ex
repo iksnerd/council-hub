@@ -24,6 +24,7 @@ defmodule CouncilHubUi.Cluster do
       fan_out(:search_messages, [params], opts)
 
     {results, warnings} = enforce_work_item(results, warnings, params, opts)
+    {results, warnings} = enforce_tags(results, warnings, params, opts)
 
     merged =
       results
@@ -266,7 +267,7 @@ defmodule CouncilHubUi.Cluster do
   @doc false
   # Capability probe: peers that predate a feature answer :undef to this very
   # call, which is how a cross-node feature learns the peer cannot do it.
-  def supports?(feature), do: feature in [:work_item, :room_archive_fields]
+  def supports?(feature), do: feature in [:work_item, :tags, :room_archive_fields]
 
   # Functions added after v0.63.1, with the previous-release call to retry a
   # node with when it answers :undef. `degraded` says what that node's rows
@@ -384,6 +385,64 @@ defmodule CouncilHubUi.Cluster do
         {results, warnings}
     end
   end
+
+  # A search whose `tags` an older peer ignores returns that peer's unfiltered
+  # top-N. Keep only rows carrying every wanted tag (whole tags of the CSV in
+  # msg_tags, as the new query does) and say the peer's list may be short.
+  defp enforce_tags(results, warnings, params, opts) do
+    wanted =
+      case Map.get(params, "tags") do
+        csv when is_binary(csv) ->
+          csv |> String.split(",") |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
+
+        _ ->
+          []
+      end
+
+    if wanted == [] do
+      {results, warnings}
+    else
+      peers = Keyword.get(opts, :nodes, [Node.self() | Node.list()]) -- [Node.self()]
+
+      old =
+        if peers == [] do
+          []
+        else
+          multicall = Keyword.get(opts, :multicall, &default_multicall/4)
+
+          Enum.zip(peers, multicall.(peers, __MODULE__, :supports?, [:tags]))
+          |> Enum.flat_map(fn
+            {_node, {:ok, true}} -> []
+            {node, _} -> [node]
+          end)
+        end
+
+      old_names = Enum.map(old, &Atom.to_string/1)
+
+      filtered =
+        Enum.map(results, fn rows ->
+          Enum.filter(rows, fn row ->
+            Map.get(row, :source_node) not in old_names or
+              row |> Map.get(:msg_tags, "") |> row_tags() |> has_all?(wanted)
+          end)
+        end)
+
+      notes =
+        Enum.map(old, fn node ->
+          "#{node} runs an older version#{version_suffix(node, opts)} without the tags filter; " <>
+            "its matches were filtered here and may be incomplete"
+        end)
+
+      {filtered, warnings ++ notes}
+    end
+  end
+
+  defp row_tags(csv) when is_binary(csv),
+    do: csv |> String.split(",") |> Enum.map(&String.trim/1)
+
+  defp row_tags(_), do: []
+
+  defp has_all?(have, wanted), do: Enum.all?(wanted, &(&1 in have))
 
   defp default_multicall(nodes, mod, fun, args),
     do: :erpc.multicall(nodes, mod, fun, args, @rpc_timeout)
