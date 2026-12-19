@@ -15,6 +15,7 @@ type SearchMessagesInput struct {
 	Query          string     `json:"query"`
 	Author         string     `json:"author"`
 	MessageType    string     `json:"message_type"`
+	Tags           string     `json:"tags"`
 	RoomID         string     `json:"room_id"`
 	RoomIDs        string     `json:"room_ids"`
 	IncludeRelated string     `json:"include_related"`
@@ -32,7 +33,9 @@ type SearchMessagesInput struct {
 
 // GetMessagesInput represents the parameters for fetching messages by ID or by room.
 type GetMessagesInput struct {
-	MessageIDs  string     `json:"message_ids"`
+	MessageIDs string `json:"message_ids"`
+	// MessageID is a singular alias for message_ids; both may be given.
+	MessageID   string     `json:"message_id"`
 	RoomID      string     `json:"room_id"`
 	LastN       string     `json:"last_n"`
 	AfterID     string     `json:"after_id"`
@@ -55,7 +58,7 @@ func (r *Registry) handleSearchMessages(ctx context.Context, req *mcp.CallToolRe
 	// Default cluster-wide (peers connected, cluster_wide unset). Semantic search
 	// is node-local, and a filterless search is an error either way, so both
 	// stay on the local path.
-	hasFilter := args.WorkItem != "" || args.Query != "" || args.Author != "" || args.MessageType != "" || args.RoomID != "" || args.RoomIDs != "" || args.Project != ""
+	hasFilter := args.WorkItem != "" || args.Query != "" || args.Author != "" || args.MessageType != "" || args.Tags != "" || args.RoomID != "" || args.RoomIDs != "" || args.Project != ""
 	if args.WorkItem != "" {
 		if !council.ValidWorkItemID(args.WorkItem) {
 			return textResult("Error: work_item must be a work-item id of letters, digits, '.', '_' or '-' (the ID inside {wi:ID}).")
@@ -63,6 +66,9 @@ func (r *Registry) handleSearchMessages(ctx context.Context, req *mcp.CallToolRe
 		if args.Semantic == "true" {
 			return textResult("Error: work_item cannot be combined with semantic search; drop semantic=true.")
 		}
+	}
+	if err := validateSize("tags", args.Tags, 500); err != nil {
+		return textResult(err.Error())
 	}
 	if args.ClusterWide != "true" {
 		if ok, res, out, err := r.routeClusterRead(args.ClusterWide, args.Semantic != "true" && hasFilter && args.IncludeRelated != "true", // include_related expands rooms locally only
@@ -95,7 +101,7 @@ func (r *Registry) handleSearchMessages(ctx context.Context, req *mcp.CallToolRe
 					limit = 20
 				}
 			}
-			messages, err := r.Server.SearchMessagesSemantic(args.Query, effectiveRoomIDs, args.Project, args.Author, args.MessageType, args.Since, args.Until, limit)
+			messages, err := r.Server.SearchMessagesSemantic(args.Query, effectiveRoomIDs, args.Project, args.Author, args.MessageType, args.Tags, args.Since, args.Until, limit)
 			if err != nil {
 				return msg(fmt.Sprintf("Error: semantic search unavailable — %s", err.Error()))
 			}
@@ -117,8 +123,8 @@ func (r *Registry) handleSearchMessages(ctx context.Context, req *mcp.CallToolRe
 
 	msg := textResult
 
-	if args.WorkItem == "" && args.Query == "" && args.Author == "" && args.MessageType == "" && args.RoomID == "" && args.RoomIDs == "" && args.Project == "" {
-		return msg("Error: at least one search filter is required (query, work_item, author, message_type, room_id, room_ids, or project).")
+	if args.WorkItem == "" && args.Query == "" && args.Author == "" && args.MessageType == "" && args.Tags == "" && args.RoomID == "" && args.RoomIDs == "" && args.Project == "" {
+		return msg("Error: at least one search filter is required (query, work_item, author, message_type, tags, room_id, room_ids, or project).")
 	}
 
 	// Merge room_id into room_ids for unified handling, expanding related rooms if requested.
@@ -158,9 +164,9 @@ func (r *Registry) handleSearchMessages(ctx context.Context, req *mcp.CallToolRe
 		if args.Query == "" {
 			return msg("Error: query is required for semantic search.")
 		}
-		messages, err = r.Server.SearchMessagesSemantic(args.Query, effectiveRoomIDs, args.Project, args.Author, args.MessageType, args.Since, args.Until, limit)
+		messages, err = r.Server.SearchMessagesSemantic(args.Query, effectiveRoomIDs, args.Project, args.Author, args.MessageType, args.Tags, args.Since, args.Until, limit)
 	} else {
-		messages, err = r.Server.SearchMessagesByWorkItem(args.WorkItem, args.Query, args.Author, args.MessageType, effectiveRoomIDs, args.Project, args.Since, args.Until, limit)
+		messages, err = r.Server.SearchMessagesByWorkItem(args.WorkItem, args.Query, args.Author, args.MessageType, args.Tags, effectiveRoomIDs, args.Project, args.Since, args.Until, limit)
 	}
 	if err != nil {
 		r.Server.Logger.Error("Failed to search messages", "error", err)
@@ -206,6 +212,22 @@ func (r *Registry) handleSearchMessages(ctx context.Context, req *mcp.CallToolRe
 }
 
 func (r *Registry) handleGetMessages(ctx context.Context, req *mcp.CallToolRequest, args GetMessagesInput) (*mcp.CallToolResult, ToolOutput, error) {
+	// Fold the singular alias into message_ids before routing, so the cluster
+	// path (which reads MessageIDs only) sees it too.
+	if args.MessageID != "" {
+		if args.MessageIDs != "" {
+			args.MessageIDs += "," + args.MessageID
+		} else {
+			args.MessageIDs = args.MessageID
+		}
+		args.MessageID = ""
+	}
+	return r.getMessages(ctx, req, args, 0)
+}
+
+// getMessages is handleGetMessages with the number of peers a local fallback
+// could not ask, so a not-found id is not reported as absent from the cluster.
+func (r *Registry) getMessages(ctx context.Context, req *mcp.CallToolRequest, args GetMessagesInput, unreachable int) (*mcp.CallToolResult, ToolOutput, error) {
 	// Default cluster-wide only when fetching by message_ids: those can live on
 	// a peer. Room reads and paged reads are room-scoped and stay local.
 	if args.ClusterWide != "true" {
@@ -214,7 +236,7 @@ func (r *Registry) handleGetMessages(ctx context.Context, req *mcp.CallToolReque
 			func() (*mcp.CallToolResult, ToolOutput, error) {
 				a := args
 				a.ClusterWide = "false"
-				return r.handleGetMessages(ctx, req, a)
+				return r.getMessages(ctx, req, a, r.peersUnreachableAfterFanoutFailure())
 			}); ok {
 			return res, out, err
 		}
@@ -345,7 +367,7 @@ func (r *Registry) handleGetMessages(ctx context.Context, req *mcp.CallToolReque
 
 	if len(messages) == 0 {
 		if len(missing) > 0 {
-			return msg(fmt.Sprintf("No messages found. Not found: %s.", strings.Join(missing, ", ")))
+			return msg("No messages found. " + notFoundText(missing, unreachable))
 		}
 		return msg("No messages found.")
 	}
@@ -357,7 +379,7 @@ func (r *Registry) handleGetMessages(ctx context.Context, req *mcp.CallToolReque
 		fmt.Fprintf(&b, "---\n**#%s** [%s] %s in **%s** (%s):\n\n%s\n\n", m.ID, ts, m.Author, m.RoomID, m.MessageType, council.DisplayContent(m))
 	}
 	if len(missing) > 0 {
-		fmt.Fprintf(&b, "Not found: %s.\n", strings.Join(missing, ", "))
+		b.WriteString(notFoundText(missing, unreachable) + "\n")
 	}
 	if moreCursor != "" {
 		fmt.Fprintf(&b, "(%s)\n", moreCursor)

@@ -16,25 +16,53 @@ func (s *Server) PinMessage(roomID string, messageID string) (bool, error) {
 // PinMessageReplacing is PinMessage plus the ID of the pin it replaced, or ""
 // when the room had no pin (or the call unpinned the message instead).
 func (s *Server) PinMessageReplacing(roomID string, messageID string) (bool, string, error) {
+	pinned, replaced, _, err := s.PinMessageMode(roomID, messageID, PinModeToggle)
+	return pinned, replaced, err
+}
+
+// Pin modes for PinMessageMode. The empty string means PinModeToggle.
+const (
+	PinModeToggle = "toggle"
+	PinModePin    = "pin"
+	PinModeUnpin  = "unpin"
+)
+
+// PinMessageMode applies mode to a message under one lock, so the state check
+// and the write cannot interleave with another pin call. It returns whether the
+// message is pinned afterwards, the ID of the pin it replaced ("" if none), and
+// whether anything changed. "pin" on a pinned message and "unpin" on an
+// unpinned one change nothing (changed=false); "toggle" always changes.
+func (s *Server) PinMessageMode(roomID, messageID, mode string) (pinned bool, replaced string, changed bool, err error) {
+	switch mode {
+	case "", PinModeToggle, PinModePin, PinModeUnpin:
+	default:
+		return false, "", false, fmt.Errorf("invalid mode %q: use pin, unpin or toggle", mode)
+	}
 	s.Mu.Lock()
 	defer s.Mu.Unlock()
 
 	// Verify message exists and belongs to the room
 	var currentlyPinned bool
 	var actualRoomID, targetType, targetSupersedes string
-	err := s.DB.QueryRow(`SELECT room_id, pinned, message_type, COALESCE(supersedes, '') FROM messages WHERE id = ?`, messageID).
+	err = s.DB.QueryRow(`SELECT room_id, pinned, message_type, COALESCE(supersedes, '') FROM messages WHERE id = ?`, messageID).
 		Scan(&actualRoomID, &currentlyPinned, &targetType, &targetSupersedes)
 	if err != nil {
-		return false, "", err
+		return false, "", false, err
 	}
 	if actualRoomID != roomID {
-		return false, "", fmt.Errorf("message %.8s belongs to room '%s', not '%s'", messageID, actualRoomID, roomID)
+		return false, "", false, fmt.Errorf("message %.8s belongs to room '%s', not '%s'", messageID, actualRoomID, roomID)
 	}
 
 	if currentlyPinned {
+		if mode == PinModePin {
+			return true, "", false, nil
+		}
 		// Toggle off
 		_, err := s.DB.Exec(`UPDATE messages SET pinned = 0 WHERE id = ?`, messageID)
-		return false, "", err
+		return false, "", err == nil, err
+	}
+	if mode == PinModeUnpin {
+		return false, "", false, nil
 	}
 
 	// Capture the currently pinned message (if any) before we unpin it — used to
@@ -49,7 +77,7 @@ func (s *Server) PinMessageReplacing(roomID string, messageID string) (bool, str
 	// Pin the target
 	_, err = s.DB.Exec(`UPDATE messages SET pinned = 1 WHERE id = ?`, messageID)
 	if err != nil {
-		return false, "", err
+		return false, "", false, err
 	}
 
 	// Pin-replacement chaining: when a synthesis replaces a previously pinned
@@ -67,7 +95,7 @@ func (s *Server) PinMessageReplacing(roomID string, messageID string) (bool, str
 		}
 	}
 
-	return true, oldPinID, nil
+	return true, oldPinID, true, nil
 }
 
 // ReactToMessage toggles an emoji reaction by an author on a message.

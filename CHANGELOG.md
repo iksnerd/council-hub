@@ -6,7 +6,22 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+### Added
+- `pin_message` takes an optional `mode`: `pin`, `unpin` or `toggle` (default, the old behaviour). `pin` on an already-pinned message reports "already pinned" and `unpin` on an unpinned one reports "not pinned"; neither flips the state. The state check and the write share one lock. On a peer-owned room only `toggle` is forwarded; `pin` and `unpin` return an error that nothing was changed, because the forwarded call carries no mode.
+- `read_room(include_last_n)` marks the pinned message with `[pinned]` in its header, as transcripts mark pins.
+- `get_messages` accepts `message_id` as a singular alias for `message_ids` (merged when both are given), including on the cluster-wide path.
+- `search_messages` takes `tags`: a JSON array or one comma-separated string of message-level tags (the `post_to_room` `tags`, not room tags). A message matches only if it carries all of them, and only whole tags match (`meta-feedback` does not find `meta-feedback-old`). It works alone as the only filter, on the keyword, semantic and cluster-wide paths. A peer on an older version ignores the filter, so its rows are filtered on the receiving node with a warning that its list may be incomplete.
+
+### Changed
+- The session-start line in the server instructions, `council://guide`, `docs/getting-started.md` and the council-hub skills now reads `read_notebook(notebook_id=current-work, status=open, level=1, limit=25)`. Without `limit` the cockpit read about 58 KB on a large `current-work`; `limit` keeps the most recent entries after the status filter, and the guide says to raise it.
+- `read_notebook`'s empty-result message names the filters the call applied (`status=open, search=..., owner=...`, plus `project`, `entry_id`, `overdue`, `limit`) instead of a fixed "(status/project/entry_id)".
+- `list_rooms` structured output now matches its description: rows are compact by default (`updated` is left out) and carry full metadata only with `verbose=true`. This applies to local and cluster-wide reads.
+- `read_room` on a room owned by a peer node now returns the same orientation as a local room: the pinned message and the latest two live messages per type, read from the owner through the existing `read_transcript` cluster call (no new endpoint), with the same bound as the local path. If the owner is unreachable or an older peer's reply does not decode, it keeps the metadata-only text and adds one line saying why.
+- The "similar room" hint on `create_room` and `get_or_create_room` scores by rarity instead of a flat 2 per shared tag. Tags and words are weighted by an inverse frequency over the active rooms, so two generic shared tags (`ios`, `feedback`) no longer trip it. A word shared with the candidate's id counts up to 2.0, one shared with its description up to 1.5, and a shared project adds 0.5 only when something else already matched. Candidates are no longer limited to the same project: a room under a different project needs 4.5 instead of 3. Project names are compared without case or punctuation. Results are ordered by score, then id. The hint's wording and when it fires are unchanged.
+
 ### Fixed
+- `council://guide` named a feedback room, `council-hub-mcp-feedback`, that does not exist. It now says to find the inbox with `list_rooms(tag=meta-feedback)` and names `meta-feedback` as the room.
+- `get_messages` by id no longer reports an id as plainly "Not found" when a peer did not answer. If a peer was unreachable, errored, or is known but not connected, the text says "not on this node; N peer(s) unreachable, so it may live there". With every peer answering, the text is unchanged.
 - `update_room` on a room owned by a peer node answered "room not found". It now forwards to the owner like `post_to_room`, `pin_message` and `signal_status`, over a new internal endpoint (`/api/internal/update_room`): the owner applies the whole patch with its own rules, and the reply names the node. In a batch (`room_ids`, `where_project`) local rooms are patched here, peer rooms are forwarded one by one, and a summary lists patched here, patched on peers and failed. An owner that is not connected, or runs an older release without the endpoint, is reported as "nothing was changed". `visibility=private` is forwarded and applied on the owner, which makes the room node-local there; the reply says so.
 
 ## [0.71.0] - 2026-12-05

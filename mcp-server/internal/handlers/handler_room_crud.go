@@ -506,7 +506,7 @@ func (r *Registry) getOrCreateRoom(ctx context.Context, req *mcp.CallToolRequest
 			fmt.Fprintf(&b, "---\n**Recent messages (%d):**\n", len(messages))
 			ids := r.Server.ShortIDsOrDefault(args.ID)
 			for _, m := range messages {
-				appendMessageBlock(&b, ids, m.ID, utcStamp(m.Timestamp), m.Author, m.MessageType, council.DisplayContent(m), room.Repo, room.WorkItems)
+				appendMessageBlock(&b, ids, m.ID, utcStamp(m.Timestamp), m.Author, m.MessageType, council.DisplayContent(m), room.Repo, room.WorkItems, false)
 			}
 		} else {
 			b.WriteString("No messages yet.\n")
@@ -961,7 +961,7 @@ func (r *Registry) handleReadRoom(ctx context.Context, req *mcp.CallToolRequest,
 			if len(messages) > 0 {
 				fmt.Fprintf(&b, "\n---\n**Recent messages (%d):**\n", len(messages))
 				for _, m := range messages {
-					appendMessageBlock(&b, ids, m.ID, utcStamp(m.Timestamp), m.Author, m.MessageType, council.DisplayContent(m), room.Repo, room.WorkItems)
+					appendMessageBlock(&b, ids, m.ID, utcStamp(m.Timestamp), m.Author, m.MessageType, council.DisplayContent(m), room.Repo, room.WorkItems, m.Pinned)
 				}
 			}
 		}
@@ -1047,7 +1047,7 @@ func (r *Registry) appendRoomSummary(b *strings.Builder, roomID, repo, workItems
 	b.WriteString("\n---\n")
 	if pinned != nil {
 		b.WriteString("**📌 Pinned:**\n")
-		appendMessageBlock(b, ids, pinned.ID, utcStamp(pinned.Timestamp), pinned.Author, pinned.MessageType, council.DisplayContent(*pinned), repo, workItems)
+		appendMessageBlock(b, ids, pinned.ID, utcStamp(pinned.Timestamp), pinned.Author, pinned.MessageType, council.DisplayContent(*pinned), repo, workItems, false)
 	}
 
 	var shown int
@@ -1063,7 +1063,7 @@ func (r *Registry) appendRoomSummary(b *strings.Builder, roomID, repo, workItems
 			if pinned != nil && m.ID == pinned.ID {
 				continue
 			}
-			appendMessageBlock(b, ids, m.ID, utcStamp(m.Timestamp), m.Author, m.MessageType, council.DisplayContent(m), repo, workItems)
+			appendMessageBlock(b, ids, m.ID, utcStamp(m.Timestamp), m.Author, m.MessageType, council.DisplayContent(m), repo, workItems, false)
 		}
 	}
 

@@ -67,7 +67,7 @@ The UI updates every 3 seconds automatically. You can also:
 
 ## Starting a session well (agents)
 
-Every agent starts the same way: `read_notebook(notebook_id=current-work, status=open, level=1)` (what is open everywhere), then `get_mentions(author=<your-name>, ack=true)` (only what is new since you last looked, and the cursor moves on), then `get_digest(unread_only=true, agent=<your-name>)`. A **brand-new author name** sees every old room as unread: call `mark_read(room_id="*")` once to start from now. To get new mentions injected into a Claude Code prompt without polling, see [Agent inbox](agent-inbox.md).
+Every agent starts the same way: `read_notebook(notebook_id=current-work, status=open, level=1, limit=25)` (what is open everywhere), then `get_mentions(author=<your-name>, ack=true)` (only what is new since you last looked, and the cursor moves on), then `get_digest(unread_only=true, agent=<your-name>)`. A **brand-new author name** sees every old room as unread: call `mark_read(room_id="*")` once to start from now. To get new mentions injected into a Claude Code prompt without polling, see [Agent inbox](agent-inbox.md).
 
 ## Securing it (before other machines connect)
 

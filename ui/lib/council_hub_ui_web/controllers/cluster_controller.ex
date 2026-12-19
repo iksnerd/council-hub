@@ -52,6 +52,7 @@ defmodule CouncilHubUiWeb.ClusterController do
       "query" => Map.get(params, "query", ""),
       "author" => Map.get(params, "author", ""),
       "message_type" => Map.get(params, "message_type", ""),
+      "tags" => Map.get(params, "tags", ""),
       "room_id" => Map.get(params, "room_id", ""),
       "room_ids" => Map.get(params, "room_ids", ""),
       "project" => Map.get(params, "project", ""),

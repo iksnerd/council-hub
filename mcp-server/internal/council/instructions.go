@@ -3,7 +3,7 @@ package council
 // serverInstructions is the text an MCP client receives at initialize.
 const serverInstructions = "Council Hub is a multi-LLM coordination platform. Agents share state through persistent rooms backed by SQLite.\n\n" +
 	"Session start (run in order):\n" +
-	"0. read_notebook(notebook_id=current-work, status=open, level=1) — the dev-task cockpit: what's open everywhere\n" +
+	"0. read_notebook(notebook_id=current-work, status=open, level=1, limit=25) — the cockpit: what's open everywhere\n" +
 	"1. get_mentions(author=<your-name>, ack=true) — threads awaiting your input, before anything else\n" +
 	"2. get_digest(unread_only=true, agent=<your-name>) — see what changed since your read cursor (pass limit=N / brief=true to bound it)\n" +
 	"3. load_resources(uri=council://guide) — on your first session in a new project\n\n" +

@@ -1,6 +1,11 @@
 package council
 
-import "strings"
+import (
+	"math"
+	"sort"
+	"strings"
+	"unicode"
+)
 
 // ListRoomsOptions captures every filter ListRoomsFiltered can apply.
 // Zero-valued fields are ignored.
@@ -169,29 +174,90 @@ type SimilarRoom struct {
 var stopWords = map[string]bool{
 	"the": true, "and": true, "for": true, "with": true, "that": true,
 	"this": true, "are": true, "was": true, "from": true, "have": true,
+	"room": true, "rooms": true,
+}
+
+// Similarity scoring. Every signal is weighted by how rare it is across the
+// active rooms (a simple IDF), so a tag or word carried by most rooms adds
+// almost nothing and a rare one adds up to its maximum.
+const (
+	simTagMax        = 2.0 // a tag no other room has
+	simIDWordMax     = 2.0 // a word in the candidate's id that the new room also uses
+	simTopicMax      = 1.5 // a word in the candidate's description that the new room also uses
+	simProjectBonus  = 0.5 // same project; added only when some content signal already matched
+	simThreshold     = 3.0 // minimum score for a candidate in the same (or an unknown) project
+	simOtherProject  = 4.5 // minimum score when both rooms name a different project
+	simCorpusLimit   = 1000
+	simMinWordLength = 4
+)
+
+// normProject lowercases a project name and drops everything but letters and
+// digits, so "Pago-Mobile" and "pago_mobile" compare equal.
+func normProject(p string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(p) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// sameProject reports whether two project names are the same after normalising.
+func sameProject(a, b string) bool { return normProject(a) == normProject(b) }
+
+// simWords splits text into lowercase significant words: letters and digits
+// only, at least simMinWordLength long, not stop words.
+func simWords(text string) map[string]bool {
+	out := map[string]bool{}
+	for _, w := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	}) {
+		if len(w) >= simMinWordLength && !stopWords[w] {
+			out[w] = true
+		}
+	}
+	return out
+}
+
+func simTags(tags string) map[string]bool {
+	out := map[string]bool{}
+	for _, t := range strings.Split(tags, ",") {
+		if t = strings.TrimSpace(strings.ToLower(t)); t != "" {
+			out[t] = true
+		}
+	}
+	return out
+}
+
+// idf is ln((N+1)/df) scaled to 0..1: 1 for a term only one room has, near 0
+// for a term nearly every room has.
+func idf(df, n int) float64 {
+	if df < 1 {
+		df = 1
+	}
+	return math.Log(float64(n+1)/float64(df)) / math.Log(float64(n+1))
 }
 
 // FindSimilarRooms returns rooms that overlap with the given metadata.
 // excludeID is the room to exclude (typically the one just created).
-// Returns at most limit results, sorted by similarity score descending.
-// Errors are non-fatal — callers should silently discard them.
+// Returns at most limit results, sorted by similarity score descending, ties
+// by id. Errors are non-fatal — callers should silently discard them.
+//
+// Scoring (one query over the active rooms, no per-room queries):
+//   - shared tag: up to 2.0, scaled by the tag's IDF
+//   - shared word with the candidate's id: up to 2.0, scaled by IDF
+//   - shared word with the candidate's description: up to 1.5, scaled by IDF
+//   - same project: +0.5, only when a content signal matched
+//
+// A candidate needs 3.0 when the projects match or one is unset, and 4.5 when
+// both name different projects (compared without case or punctuation).
 func (s *Server) FindSimilarRooms(excludeID, description, project, tags string, limit int) ([]SimilarRoom, error) {
-	// Parse input tags into a set.
-	inputTags := map[string]bool{}
-	for _, t := range strings.Split(tags, ",") {
-		t = strings.TrimSpace(strings.ToLower(t))
-		if t != "" {
-			inputTags[t] = true
-		}
-	}
-
-	// Extract significant words from description (len>=4, not stop words).
-	inputWords := map[string]bool{}
-	for _, w := range strings.Fields(strings.ToLower(description)) {
-		w = strings.Trim(w, ".,;:!?\"'()")
-		if len(w) >= 4 && !stopWords[w] {
-			inputWords[w] = true
-		}
+	inputTags := simTags(tags)
+	// Input words: the description plus the new room's own id.
+	inputWords := simWords(description)
+	for w := range simWords(excludeID) {
+		inputWords[w] = true
 	}
 
 	// If no useful signal, skip the query.
@@ -199,54 +265,93 @@ func (s *Server) FindSimilarRooms(excludeID, description, project, tags string, 
 		return nil, nil
 	}
 
-	rooms, err := s.ListRooms(project, "", "active", "", 100, 0)
+	rows, err := s.DB.Query(`SELECT id, COALESCE(description, ''), COALESCE(project, ''), COALESCE(tags, '')
+		FROM rooms WHERE status = 'active' ORDER BY updated_at DESC, id LIMIT ?`, simCorpusLimit)
 	if err != nil {
 		return nil, err
 	}
+	defer func() { _ = rows.Close() }()
 
-	type scored struct {
-		room   Room
-		score  int
-		reason []string
+	type doc struct {
+		room    Room
+		tags    map[string]bool
+		idWords map[string]bool
+		dWords  map[string]bool
 	}
-
-	var candidates []scored
-	for _, r := range rooms {
+	var docs []doc
+	tagDF := map[string]int{}
+	wordDF := map[string]int{}
+	for rows.Next() {
+		var r Room
+		if err := rows.Scan(&r.ID, &r.Description, &r.Project, &r.Tags); err != nil {
+			return nil, err
+		}
 		if r.ID == excludeID {
 			continue
 		}
+		d := doc{room: r, tags: simTags(r.Tags), idWords: simWords(r.ID), dWords: simWords(r.Description)}
+		for t := range d.tags {
+			tagDF[t]++
+		}
+		for w := range d.idWords {
+			wordDF[w]++
+		}
+		for w := range d.dWords {
+			if !d.idWords[w] {
+				wordDF[w]++
+			}
+		}
+		docs = append(docs, d)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	n := len(docs)
 
-		sc := scored{room: r}
-
-		// Tag overlap.
-		for _, t := range strings.Split(r.Tags, ",") {
-			t = strings.TrimSpace(strings.ToLower(t))
-			if t != "" && inputTags[t] {
-				sc.score += 2
+	type scored struct {
+		room   Room
+		score  float64
+		reason []string
+	}
+	var candidates []scored
+	for _, d := range docs {
+		sc := scored{room: d.room}
+		for _, t := range sortedKeys(d.tags) {
+			if inputTags[t] {
+				sc.score += simTagMax * idf(tagDF[t], n)
 				sc.reason = append(sc.reason, "tag:"+t)
 			}
 		}
-
-		// Description keyword overlap.
-		for _, w := range strings.Fields(strings.ToLower(r.Description)) {
-			w = strings.Trim(w, ".,;:!?\"'()")
-			if len(w) >= 4 && inputWords[w] {
-				sc.score++
+		for _, w := range sortedKeys(d.idWords) {
+			if inputWords[w] {
+				sc.score += simIDWordMax * idf(wordDF[w], n)
+				sc.reason = append(sc.reason, "topic:"+w)
+			}
+		}
+		for _, w := range sortedKeys(d.dWords) {
+			if inputWords[w] && !d.idWords[w] {
+				sc.score += simTopicMax * idf(wordDF[w], n)
 				sc.reason = append(sc.reason, "topic:"+w)
 			}
 		}
 
-		if sc.score >= 3 {
+		threshold := simThreshold
+		if sc.score > 0 && sameProject(d.room.Project, project) {
+			sc.score += simProjectBonus
+		} else if normProject(d.room.Project) != "" && normProject(project) != "" {
+			threshold = simOtherProject
+		}
+		if sc.score >= threshold {
 			candidates = append(candidates, sc)
 		}
 	}
 
-	// Sort by score descending.
-	for i := 1; i < len(candidates); i++ {
-		for j := i; j > 0 && candidates[j].score > candidates[j-1].score; j-- {
-			candidates[j], candidates[j-1] = candidates[j-1], candidates[j]
+	sort.SliceStable(candidates, func(i, j int) bool {
+		if candidates[i].score != candidates[j].score {
+			return candidates[i].score > candidates[j].score
 		}
-	}
+		return candidates[i].room.ID < candidates[j].room.ID
+	})
 
 	if limit > 0 && len(candidates) > limit {
 		candidates = candidates[:limit]
@@ -284,4 +389,13 @@ func (s *Server) FindSimilarRooms(excludeID, description, project, tags string, 
 		}
 	}
 	return result, nil
+}
+
+func sortedKeys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
