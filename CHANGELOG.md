@@ -6,6 +6,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+### Changed
+- `read_room` on a room owned by a peer node now returns the same orientation as a local room: the pinned message and the latest two live messages per type, read from the owner through the existing `read_transcript` cluster call (no new endpoint), with the same bound as the local path. If the owner is unreachable or an older peer's reply does not decode, it keeps the metadata-only text and adds one line saying why.
+
 ## [0.71.0] - 2026-12-05
 
 ### Added
