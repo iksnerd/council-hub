@@ -487,7 +487,7 @@ func appendClusterRoomSummary(b *strings.Builder, tr ClusterReadTranscriptResult
 		if len(ts) > 19 {
 			ts = ts[:19]
 		}
-		appendMessageBlock(b, short, m.ID, ts, m.Author, m.MessageType, council.DisplayContent(mapClusterMessage(m)), repo, workItems)
+		appendMessageBlock(b, short, m.ID, ts, m.Author, m.MessageType, council.DisplayContent(mapClusterMessage(m)), repo, workItems, false)
 	}
 
 	b.WriteString("\n---\n")
