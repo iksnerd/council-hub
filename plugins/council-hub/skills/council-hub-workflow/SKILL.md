@@ -31,7 +31,7 @@ instructions already say, made explicit here so it isn't skipped:
 ```
 get_mentions(author=<your-name>, ack=true)              # threads waiting on you, only the ones not seen before — check FIRST
 get_digest(unread_only=true, limit=15)                  # what changed since your last session (unread cursors are node-local)
-read_notebook(notebook_id=current-work, status=open, level=1)   # the cross-project cockpit: in-flight work, open tasks
+read_notebook(notebook_id=current-work, status=open, level=1, limit=25)   # the cross-project cockpit: in-flight work, open tasks
 ```
 
 `ack=true` is a per-node cursor (per lowercased author name) with at-least-once

@@ -392,7 +392,7 @@ func TestSearchMessagesByWorkItem(t *testing.T) {
 	s.PostMessage("wi-room", "a", "under_score {wi:a_b}", "note", "")
 	s.PostMessage("wi-room", "a", "no underscore {wi:axb}", "note", "")
 
-	got, err := s.SearchMessagesByWorkItem("ABC-12", "", "", "", "", "", "", "", 20)
+	got, err := s.SearchMessagesByWorkItem("ABC-12", "", "", "", "", "", "", "", "", 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -400,12 +400,12 @@ func TestSearchMessagesByWorkItem(t *testing.T) {
 		t.Fatalf("want exactly the {wi:ABC-12} message, got %d: %+v", len(got), got)
 	}
 
-	got, _ = s.SearchMessagesByWorkItem("a_b", "", "", "", "", "", "", "", 20)
+	got, _ = s.SearchMessagesByWorkItem("a_b", "", "", "", "", "", "", "", "", 20)
 	if len(got) != 1 || !strings.Contains(got[0].Content, "{wi:a_b}") {
 		t.Fatalf("underscore must be literal, got %d", len(got))
 	}
 
-	got, _ = s.SearchMessagesByWorkItem("ABC-12", "touches", "", "", "", "", "", "", 20)
+	got, _ = s.SearchMessagesByWorkItem("ABC-12", "touches", "", "", "", "", "", "", "", 20)
 	if len(got) != 0 {
 		t.Errorf("work item must combine with query by AND, got %d", len(got))
 	}
@@ -421,5 +421,62 @@ func TestValidWorkItemID(t *testing.T) {
 		if ValidWorkItemID(bad) {
 			t.Errorf("%q should be invalid", bad)
 		}
+	}
+}
+
+func TestSearchMessagesByTags(t *testing.T) {
+	s := setupTestServer(t)
+	s.CreateRoom("tag-room", "Room", "proj", "", "", "", "")
+	post := func(content, tags string) string {
+		t.Helper()
+		id, _, err := s.PostMessageOpts("tag-room", "a", content, "note", "", "", "", PostOptions{Tags: NormalizeMessageTags(tags)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	only := post("only meta", "meta-feedback")
+	both := post("meta and tool", "meta-feedback, tool-bug")
+	sub := post("substring tag", "meta-feedback-old")
+	pre := post("prefix tag", "xmeta-feedback")
+	post("no tags", "")
+
+	ids := func(tags string) map[string]bool {
+		t.Helper()
+		got, err := s.SearchMessagesByWorkItem("", "", "", "", tags, "tag-room", "", "", "", 50)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]bool{}
+		for _, m := range got {
+			out[m.ID] = true
+		}
+		return out
+	}
+
+	got := ids("meta-feedback")
+	if len(got) != 2 || !got[only] || !got[both] || got[sub] || got[pre] {
+		t.Errorf("single tag must match whole tags only, got %v", got)
+	}
+	got = ids("meta-feedback,tool-bug")
+	if len(got) != 1 || !got[both] {
+		t.Errorf("multiple tags are ANDed, got %v", got)
+	}
+	got = ids(" tool-bug , meta-feedback ")
+	if len(got) != 1 || !got[both] {
+		t.Errorf("filter tags are trimmed, got %v", got)
+	}
+	if got = ids("meta"); len(got) != 0 {
+		t.Errorf("a substring of a tag must not match, got %v", got)
+	}
+	if got = ids("meta-feedback,missing"); len(got) != 0 {
+		t.Errorf("all tags must be present, got %v", got)
+	}
+	// LIKE wildcards in the filter are literal.
+	if got = ids("meta%"); len(got) != 0 {
+		t.Errorf("percent must not act as a wildcard, got %v", got)
+	}
+	if got = ids(""); len(got) != 5 {
+		t.Errorf("empty tags adds no filter, got %d", len(got))
 	}
 }

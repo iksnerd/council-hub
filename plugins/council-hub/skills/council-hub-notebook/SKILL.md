@@ -112,7 +112,7 @@ An unfiltered `current-work` on a mature hub is 100-170K characters and
 overflows the client. Ask for less, in this order:
 
 ```
-read_notebook(notebook_id=current-work, status=open, level=1)       # what is open, headings only
+read_notebook(notebook_id=current-work, status=open, level=1, limit=25)       # what is open, headings only
 read_notebook(notebook_id=current-work, status=open, project=atlas) # one project's open items
 read_notebook(notebook_id=current-work, entry_id=<id>)              # one entry in full
 read_notebook(notebook_id=current-work, search=<text>)              # entries whose text contains it

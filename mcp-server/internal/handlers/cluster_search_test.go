@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"council-hub/internal/council"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -522,5 +523,61 @@ func TestClusterSearchSaysHowManyPeerRowsTheLimitDropped(t *testing.T) {
 	}
 	if !strings.Contains(text, "3 more keyword match(es) from peers not shown (limit 2); raise limit or narrow the query.") {
 		t.Errorf("missing truncation line:\n%s", text)
+	}
+}
+
+func TestSearchMessagesTagsLocalSemanticAndCluster(t *testing.T) {
+	reg := setupHandlerTest(t)
+	ctx := context.Background()
+	mustCreateRoom(t, reg.Server, "tag-h")
+	if _, _, err := reg.Server.PostMessageOpts("tag-h", "alice", "tagged-hit", "note", "", "", "", council.PostOptions{Tags: "meta-feedback"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := reg.Server.PostMessageOpts("tag-h", "alice", "lookalike", "note", "", "", "", council.PostOptions{Tags: "meta-feedback-old"}); err != nil {
+		t.Fatal(err)
+	}
+	mustPost(t, reg.Server, "tag-h", "alice", "untagged")
+
+	// tags alone counts as a filter and matches whole tags only.
+	res, _, err := reg.handleSearchMessages(ctx, nil, SearchMessagesInput{Tags: "meta-feedback", ClusterWide: "false"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := resultText(res)
+	if !strings.Contains(text, "tagged-hit") || strings.Contains(text, "lookalike") || strings.Contains(text, "untagged") {
+		t.Errorf("tags filter wrong: %s", text)
+	}
+
+	// Semantic search is node-local; it applies the tags filter rather than ignoring it.
+	vec := make([]float32, 768)
+	for i := range vec {
+		vec[i] = 0.1
+	}
+	reg.Server.Embedder = &stubEmbedder{vec: vec}
+	hits, err := reg.Server.SearchMessagesByWorkItem("", "tagged-hit", "", "", "", "tag-h", "", "", "", 5)
+	if err != nil || len(hits) != 1 {
+		t.Fatalf("setup: %v %d", err, len(hits))
+	}
+	all, _ := reg.Server.SearchMessagesByWorkItem("", "", "", "", "", "tag-h", "", "", "", 10)
+	for _, m := range all {
+		_ = reg.Server.StoreVector("message_vectors", m.ID, vec)
+	}
+	res, _, _ = reg.handleSearchMessages(ctx, nil, SearchMessagesInput{Tags: "meta-feedback", Query: "anything", Semantic: "true", ClusterWide: "false"})
+	text = resultText(res)
+	if !strings.Contains(text, "tagged-hit") || strings.Contains(text, "lookalike") || strings.Contains(text, "untagged") {
+		t.Errorf("semantic path must apply tags: %s", text)
+	}
+
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		json.NewEncoder(w).Encode(map[string]any{"results": []map[string]any{}, "warnings": []string{}})
+	}))
+	defer srv.Close()
+	reg.HTTPClient = &http.Client{Timeout: 5 * time.Second}
+	reg.PhoenixURL = srv.URL
+	_, _, _ = reg.handleSearchMessages(ctx, nil, SearchMessagesInput{Tags: "meta-feedback,tool-bug", ClusterWide: "true"})
+	if body["tags"] != "meta-feedback,tool-bug" {
+		t.Errorf("tags not forwarded to the fan-out: %v", body)
 	}
 }

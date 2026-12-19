@@ -182,3 +182,19 @@ func TestHandleTranscriptResourceEmptyURI(t *testing.T) {
 		t.Fatal("expected error for empty room_id")
 	}
 }
+
+// The guide named a feedback room that does not exist. The inbox is found by
+// tag, and the room is meta-feedback.
+func TestGuideFeedbackInboxIsMetaFeedbackRoom(t *testing.T) {
+	reg := setupHandlerTest(t)
+	res, _, _ := reg.handleLoadResources(context.Background(), nil, loadResourcesArgs{URI: "council://guide"})
+	text := resultText(res)
+	if strings.Contains(text, "council-hub-mcp-feedback") {
+		t.Error("guide still names the nonexistent room council-hub-mcp-feedback")
+	}
+	for _, want := range []string{"list_rooms(tag=meta-feedback)", "room is `meta-feedback`"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("guide missing %q", want)
+		}
+	}
+}

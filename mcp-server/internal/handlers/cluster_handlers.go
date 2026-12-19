@@ -54,7 +54,11 @@ func (r *Registry) handleGetMessagesCluster(args GetMessagesInput) (*mcp.CallToo
 	if err != nil {
 		if len(results) > 0 {
 			warnings = append(warnings, fmt.Sprintf("peer fan-out unavailable: %s", err.Error()))
-			return r.renderClusterMessages(results, warnings, nil)
+			var missing []string
+			if args.MessageIDs != "" {
+				missing = missingClusterIDs(splitIDList(args.MessageIDs), results)
+			}
+			return r.renderClusterMessages(results, warnings, missing, r.peersUnreachableAfterFanoutFailure())
 		}
 		return nil, ToolOutput{}, clusterErr("get_messages", err)
 	}
@@ -71,17 +75,21 @@ func (r *Registry) handleGetMessagesCluster(args GetMessagesInput) (*mcp.CallToo
 		missing = missingClusterIDs(splitIDList(args.MessageIDs), results)
 	}
 
+	// Each warning is a peer that errored or did not answer; peers the cluster
+	// manager knows but has not connected cannot have answered either.
+	unreachable := len(warnings) + len(r.clusterNodeCount().missing)
+
 	if len(results) == 0 {
 		var b strings.Builder
 		b.WriteString("No messages found on any cluster node.")
 		if len(missing) > 0 {
-			fmt.Fprintf(&b, " Not found: %s.", strings.Join(missing, ", "))
+			b.WriteString(" " + notFoundText(missing, unreachable))
 		}
 		formatClusterWarnings(&b, warnings)
 		return msg(b.String())
 	}
 
-	return r.renderClusterMessages(results, warnings, missing)
+	return r.renderClusterMessages(results, warnings, missing, unreachable)
 }
 
 // missingClusterIDs returns the requested ids no node returned. A requested id
@@ -108,7 +116,7 @@ func missingClusterIDs(requested []string, results []ClusterSearchResult) []stri
 	return missing
 }
 
-func (r *Registry) renderClusterMessages(results []ClusterSearchResult, warnings []string, missing []string) (*mcp.CallToolResult, ToolOutput, error) {
+func (r *Registry) renderClusterMessages(results []ClusterSearchResult, warnings []string, missing []string, unreachable int) (*mcp.CallToolResult, ToolOutput, error) {
 	msg := textResult
 	var b strings.Builder
 	fmt.Fprintf(&b, "Found %d message(s) across cluster:\n\n", len(results))
@@ -121,10 +129,35 @@ func (r *Registry) renderClusterMessages(results []ClusterSearchResult, warnings
 	}
 
 	if len(missing) > 0 {
-		fmt.Fprintf(&b, "Not found: %s.\n", strings.Join(missing, ", "))
+		b.WriteString(notFoundText(missing, unreachable) + "\n")
 	}
 	formatClusterWarnings(&b, warnings)
 	return msg(b.String())
+}
+
+// notFoundText names the requested ids no node returned. When peers did not
+// answer it says so: an id is only absent if every node was asked.
+func notFoundText(missing []string, unreachable int) string {
+	s := "Not found: " + strings.Join(missing, ", ")
+	if unreachable > 0 {
+		s += fmt.Sprintf(" (not on this node; %d peer(s) unreachable, so it may live there)", unreachable)
+	}
+	return s + "."
+}
+
+// peersUnreachableAfterFanoutFailure counts the peers a failed fan-out could
+// not have asked: every connected peer plus every known-but-not-connected one,
+// and at least one (the call failed, or the node count is unknown).
+func (r *Registry) peersUnreachableAfterFanoutFailure() int {
+	c := r.clusterNodeCount()
+	n := len(c.missing)
+	if c.Peers() {
+		n += c.n - 1
+	}
+	if n < 1 {
+		n = 1
+	}
+	return n
 }
 
 func (r *Registry) handleGetDigestCluster(args DigestInput) (*mcp.CallToolResult, ToolOutput, error) {
@@ -378,12 +411,106 @@ func (r *Registry) handleReadRoomCluster(args ReadRoomInput) (*mcp.CallToolResul
 
 	var b strings.Builder
 	writeClusterRoomHeader(&b, *room)
-	// The local read_room also folds in the pinned message and latest-per-type;
-	// a peer's room is header-only here, so say how to get the rest.
-	b.WriteString("\n(Room metadata only. Pass include_last_n=N for recent messages, or read_transcript(room_id, cluster_wide=true) for the summary view.)\n")
+	// The local read_room folds in the pinned message and latest-per-type. Fetch
+	// the same from the owner through read_transcript; when that fails (owner
+	// unreachable, or an older peer whose reply does not decode) keep the header
+	// and say why.
+	if tr, _, terr := r.fetchRoomTranscript(args.RoomID); terr != nil || tr == nil {
+		reason := "owner transcript unavailable"
+		if terr != nil {
+			reason += ": " + terr.Error()
+		}
+		fmt.Fprintf(&b, "\n(Room metadata only, %s. Pass include_last_n=N for recent messages, or read_transcript(room_id, cluster_wide=true) for the summary view.)\n", reason)
+	} else {
+		appendClusterRoomSummary(&b, *tr, room.Repo, room.WorkItems)
+	}
 
 	formatClusterWarnings(&b, warnings)
 	return msg(b.String())
+}
+
+// fetchRoomTranscript reads a room's transcript across the cluster and returns
+// the fuller of this node's copy and the peers' copy (more messages, then later
+// updated_at). A nil result with a nil error means no node has the room.
+func (r *Registry) fetchRoomTranscript(roomID string) (*ClusterReadTranscriptResult, []string, error) {
+	best := r.localTranscriptClusterResult(roomID)
+	raw, warnings, err := r.clusterCall("read_transcript", map[string]any{"room_id": roomID})
+	if err != nil {
+		if best == nil {
+			return nil, nil, err
+		}
+		return best, append(warnings, fmt.Sprintf("peer fan-out unavailable: %s", err.Error())), nil
+	}
+	var remote *ClusterReadTranscriptResult
+	if err := json.Unmarshal(raw, &remote); err != nil {
+		return nil, warnings, fmt.Errorf("decode cluster room results: %w", err)
+	}
+	if remote != nil && (best == nil || len(remote.Messages) > len(best.Messages) ||
+		(len(remote.Messages) == len(best.Messages) && parseClusterTime(remote.Room.UpdatedAt).After(parseClusterTime(best.Room.UpdatedAt)))) {
+		best = remote
+	}
+	return best, warnings, nil
+}
+
+// appendClusterRoomSummary renders the pinned message and the latest two live
+// messages per type from a peer transcript, with the same bound and layout as
+// the local appendRoomSummary (GetLatestPerType: two per type, summaries and
+// retracted rows excluded, the pin shown once).
+func appendClusterRoomSummary(b *strings.Builder, tr ClusterReadTranscriptResult, repo, workItems string) {
+	pinned := tr.Pinned
+	perType := map[string][]ClusterSearchResult{}
+	var types []string
+	for i := len(tr.Messages) - 1; i >= 0; i-- {
+		m := tr.Messages[i]
+		if m.IsSummary || m.RetractedAt != "" || len(perType[m.MessageType]) >= 2 {
+			continue
+		}
+		if _, ok := perType[m.MessageType]; !ok {
+			types = append(types, m.MessageType)
+		}
+		perType[m.MessageType] = append(perType[m.MessageType], m)
+	}
+	sort.Strings(types)
+
+	if pinned == nil && len(types) == 0 {
+		b.WriteString("\n---\nNo messages yet. Post the first with post_to_room.\n")
+		return
+	}
+
+	ids := make([]string, 0, len(tr.Messages))
+	for _, m := range tr.Messages {
+		ids = append(ids, m.ID)
+	}
+	short := council.NewShortIDs(ids)
+	block := func(m ClusterSearchResult) {
+		ts := m.Timestamp
+		if len(ts) > 19 {
+			ts = ts[:19]
+		}
+		appendMessageBlock(b, short, m.ID, ts, m.Author, m.MessageType, council.DisplayContent(mapClusterMessage(m)), repo, workItems, false)
+	}
+
+	b.WriteString("\n---\n")
+	if pinned != nil {
+		b.WriteString("**📌 Pinned:**\n")
+		block(*pinned)
+	}
+	var latest []ClusterSearchResult
+	for _, t := range types {
+		for _, m := range perType[t] {
+			if pinned != nil && m.ID == pinned.ID {
+				continue
+			}
+			latest = append(latest, m)
+		}
+	}
+	if len(latest) > 0 {
+		fmt.Fprintf(b, "**Latest per type (%d):**\n", len(latest))
+		for _, m := range latest {
+			block(m)
+		}
+	}
+	b.WriteString("\n*Full sequential history: read_transcript. Raw recent feed: read_room(include_last_n=N).*\n")
 }
 
 // localRoomCopy is this node's copy of a room as a cluster row, with its message count.
@@ -474,26 +601,9 @@ func writeClusterRoomHeader(b *strings.Builder, room ClusterRoomResult) {
 func (r *Registry) handleReadRoomClusterWithMessages(args ReadRoomInput) (*mcp.CallToolResult, ToolOutput, error) {
 	msg := textResult
 
-	params := map[string]any{
-		"room_id": args.RoomID,
-	}
-
-	localResult := r.localTranscriptClusterResult(args.RoomID)
-	raw, warnings, err := r.clusterCall("read_transcript", params)
+	localResult, warnings, err := r.fetchRoomTranscript(args.RoomID)
 	if err != nil {
-		if localResult == nil {
-			return nil, ToolOutput{}, clusterErr("read room", err)
-		}
-		warnings = append(warnings, fmt.Sprintf("peer fan-out unavailable: %s", err.Error()))
-	} else {
-		var remote *ClusterReadTranscriptResult
-		if err := json.Unmarshal(raw, &remote); err != nil {
-			return nil, ToolOutput{}, fmt.Errorf("decode cluster room results: %w", err)
-		}
-		if remote != nil && (localResult == nil || len(remote.Messages) > len(localResult.Messages) ||
-			(len(remote.Messages) == len(localResult.Messages) && parseClusterTime(remote.Room.UpdatedAt).After(parseClusterTime(localResult.Room.UpdatedAt)))) {
-			localResult = remote
-		}
+		return nil, ToolOutput{}, clusterErr("read room", err)
 	}
 
 	if localResult == nil {
@@ -530,7 +640,7 @@ func (r *Registry) handleReadRoomClusterWithMessages(args ReadRoomInput) (*mcp.C
 				if len(ts) > 19 {
 					ts = ts[:19]
 				}
-				appendMessageBlock(&b, remoteIDs, m.ID, ts, m.Author, m.MessageType, council.DisplayContent(mapClusterMessage(m)), room.Repo, room.WorkItems)
+				appendMessageBlock(&b, remoteIDs, m.ID, ts, m.Author, m.MessageType, council.DisplayContent(mapClusterMessage(m)), room.Repo, room.WorkItems, m.Pinned)
 			}
 		}
 	}
@@ -678,7 +788,7 @@ func (r *Registry) handleSearchMessagesCluster(args SearchMessagesInput) (*mcp.C
 				limit = 20
 			}
 		}
-		local, err := r.Server.SearchMessagesByWorkItem(args.WorkItem, args.Query, args.Author, args.MessageType, effectiveRoomIDs, args.Project, args.Since, args.Until, limit)
+		local, err := r.Server.SearchMessagesByWorkItem(args.WorkItem, args.Query, args.Author, args.MessageType, args.Tags, effectiveRoomIDs, args.Project, args.Since, args.Until, limit)
 		if err == nil {
 			for _, m := range local {
 				results = append(results, clusterMessageFromLocal(m))
@@ -690,6 +800,7 @@ func (r *Registry) handleSearchMessagesCluster(args SearchMessagesInput) (*mcp.C
 		"query":        args.Query,
 		"author":       args.Author,
 		"message_type": args.MessageType,
+		"tags":         args.Tags,
 		"room_id":      args.RoomID,
 		"room_ids":     args.RoomIDs,
 		"project":      args.Project,
@@ -1128,6 +1239,9 @@ func (r *Registry) renderClusterRooms(args ListRoomsInput, results []ClusterRoom
 	listed := make([]ListedRoom, 0, len(results))
 	for _, rm := range results {
 		listed = append(listed, listedRoomFromCluster(rm))
+	}
+	if !useVerbose {
+		listed = compactListedRooms(listed)
 	}
 	out := newListRoomsOutput(listed, warnings)
 	out.OmittedResolved = omittedResolved

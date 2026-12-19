@@ -448,7 +448,7 @@ func (s *Server) GetLatestPerType(roomID string) ([]Message, error) {
 }
 
 func (s *Server) SearchMessages(query, author, messageType, roomID, project, since, until string, limit int) ([]Message, error) {
-	return s.SearchMessagesByWorkItem("", query, author, messageType, roomID, project, since, until, limit)
+	return s.SearchMessagesByWorkItem("", query, author, messageType, "", roomID, project, since, until, limit)
 }
 
 // ValidWorkItemID reports whether id is usable as a work_item filter: the same
@@ -459,11 +459,30 @@ func ValidWorkItemID(id string) bool {
 
 var workItemIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
+// tagsClause builds the filter for message-level tags: a message matches when it
+// carries every tag in the CSV. msg_tags is stored as a normalized CSV
+// ("a,b", see NormalizeMessageTags), so the column is wrapped in commas and each
+// tag is looked up as ",tag," with instr: whole tags only ("meta-feedback" does
+// not match "meta-feedback-old"), and no LIKE wildcards. An empty or all-blank
+// CSV adds no filter.
+func tagsClause(alias, tagsCSV string) (string, []any) {
+	var clause string
+	var args []any
+	for _, t := range strings.Split(NormalizeMessageTags(tagsCSV), ",") {
+		if t == "" {
+			continue
+		}
+		clause += ` AND instr(',' || COALESCE(` + alias + `.msg_tags, '') || ',', ?) > 0`
+		args = append(args, ","+t+",")
+	}
+	return clause, args
+}
+
 // SearchMessagesByWorkItem is SearchMessages narrowed to messages containing the
 // literal token {wi:workItem}. An empty workItem adds no filter. The match is
 // exact and case-sensitive (instr, not LIKE, so "_" in an id is not a wildcard);
 // spelling variants in free text are deliberately not matched.
-func (s *Server) SearchMessagesByWorkItem(workItem, query, author, messageType, roomID, project, since, until string, limit int) ([]Message, error) {
+func (s *Server) SearchMessagesByWorkItem(workItem, query, author, messageType, tags, roomID, project, since, until string, limit int) ([]Message, error) {
 	// Search surfaces only current, live nodes: head revisions, never retracted
 	// tombstones. Old revisions linger in the FTS index but are filtered here.
 	where := `WHERE 1=1 AND ` + liveClause("m")
@@ -497,6 +516,10 @@ func (s *Server) SearchMessagesByWorkItem(workItem, query, author, messageType, 
 	if messageType != "" {
 		where += ` AND m.message_type = ?`
 		args = append(args, messageType)
+	}
+	if c, a := tagsClause("m", tags); c != "" {
+		where += c
+		args = append(args, a...)
 	}
 	if roomID != "" {
 		// Support comma-separated room IDs for batch filtering

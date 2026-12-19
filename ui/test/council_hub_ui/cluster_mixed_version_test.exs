@@ -264,6 +264,37 @@ defmodule CouncilHubUi.ClusterMixedVersionTest do
     end
   end
 
+  describe "search_messages/2 with tags against a peer that ignores them" do
+    test "keeps only the peer rows carrying every wanted tag and warns" do
+      both = %{id: "1", msg_tags: "meta-feedback,tool-bug", timestamp: ~N[2026-01-01 00:00:00]}
+      sub = %{id: "2", msg_tags: "meta-feedback-old,tool-bug", timestamp: ~N[2026-01-02 00:00:00]}
+      one = %{id: "3", msg_tags: "meta-feedback", timestamp: ~N[2026-01-03 00:00:00]}
+
+      o =
+        opts(fn :search_messages -> {:ok, [both, sub, one]} end)
+        |> Keyword.put(:multicall, fn nodes, mod, fun, _args ->
+          case {mod, fun} do
+            {Cluster, :supports?} ->
+              Enum.map(nodes, fn _ -> undef(:supports?) end)
+
+            _ ->
+              Enum.map(nodes, fn
+                @peer -> {:ok, [both, sub, one]}
+                _ -> {:ok, []}
+              end)
+          end
+        end)
+
+      result =
+        Cluster.search_messages(%{"tags" => "meta-feedback, tool-bug", "limit" => 20}, o)
+
+      assert Enum.map(result.results, & &1.id) == ["1"]
+      assert [warning] = result.warnings
+      assert warning =~ "older version"
+      assert warning =~ "tags"
+    end
+  end
+
   describe "get_unseen_mentions/2 against a peer without a per-node mention cursor" do
     test "retries with get_mentions, marks the rows untracked and warns once" do
       # The Go server owns this table; the Ecto test schema does not create it.
