@@ -61,6 +61,10 @@ config :logger, :default_formatter,
 # Use Jason for JSON parsing in Phoenix
 config :phoenix, :json_library, Jason
 
+# The default x86_64 NIF needs AVX and FMA and is chosen from the build machine's
+# CPU. Published images also run on older hardware, so take the legacy build.
+config :mdex_native, use_legacy_artifacts: true
+
 # Clustering topology is configured at runtime in config/runtime.exs
 # based on the COUNCIL_SEEDS environment variable.
 

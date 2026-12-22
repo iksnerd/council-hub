@@ -113,14 +113,14 @@ defmodule CouncilHubUiWeb.CouncilHelpersTest do
     malicious = "<img src=x onerror=\"steal()\"> <script>danger()</script>"
     html = CouncilHelpers.render_markdown(malicious)
     # The executable surfaces — the event-handler attribute and the script tag —
-    # must be stripped. Inert leftover text is harmless.
-    refute String.contains?(html, "onerror")
+    # must not survive as markup. Inert leftover text is harmless.
+    refute html =~ ~r/<img[^>]*onerror/
     refute String.contains?(html, "<script")
   end
 
-  # EEF-CVE-2026-48591: Earmark leaves quotes in link/image attributes unescaped.
-  # The sanitizer must leave no event-handler attribute, script tag or javascript: URL.
-  describe "render_markdown hostile payloads (EEF-CVE-2026-48591)" do
+  # No payload may produce an event-handler attribute, script tag or javascript: URL.
+  # The quote-breakout cases are the EEF-CVE-2026-48591 class (unescaped attribute values).
+  describe "render_markdown hostile payloads" do
     @hostile_payloads [
       {"link title quote breakout", ~s{[x](http://a.test "t\\" onmouseover=\\"alert(1)")}},
       {"link title quote breakout, onfocus",
@@ -131,7 +131,13 @@ defmodule CouncilHubUiWeb.CouncilHelpersTest do
       {"javascript: link", "[x](javascript:alert(1))"},
       {"raw img onerror", "<img src=x onerror=alert(1)>"},
       {"raw script", "<script>alert(1)</script>"},
-      {"autolink with quote", ~s{<http://a.test/"onmouseover="alert(1)>}}
+      {"autolink with quote", ~s{<http://a.test/"onmouseover="alert(1)>}},
+      {"mixed-case javascript: link", "[x](JaVaScRiPt:alert(1))"},
+      {"entity-encoded javascript: link", "[x](javascript&#58;alert(1))"},
+      {"javascript: reference link", "[x][r]\n\n[r]: javascript:alert(1)"},
+      {"javascript: image", "![x](javascript:alert(1))"},
+      {"code fence info breakout", ~s{```a"onmouseover="alert(1)\nx\n```}},
+      {"script inside a table cell", "| a |\n|---|\n| <script>alert(1)</script> |"}
     ]
 
     for {name, payload} <- @hostile_payloads do
@@ -150,11 +156,118 @@ defmodule CouncilHubUiWeb.CouncilHelpersTest do
     end
   end
 
+  test "render_markdown leaves a javascript: autolink without a destination" do
+    html = CouncilHelpers.render_markdown("<javascript:alert(1)>")
+
+    refute html =~ ~r/href="\s*javascript:/i
+  end
+
   test "render_markdown keeps safe markdown after sanitizing" do
     html = CouncilHelpers.render_markdown("**bold** and [link](/local-path)")
     assert String.contains?(html, "<strong>bold</strong>")
     assert String.contains?(html, "<a")
     assert String.contains?(html, "/local-path")
+  end
+
+  # Characterizes the markdown the dashboard relies on, independent of how the
+  # renderer lays out whitespace between block tags.
+  describe "render_markdown output" do
+    @block_tags "p|ul|ol|li|h[1-6]|table|thead|tbody|tr|th|td|blockquote|pre|hr|br"
+
+    defp rendered(markdown) do
+      markdown
+      |> CouncilHelpers.render_markdown()
+      |> String.replace(~s( class="inline"), "")
+      |> String.replace(~r/\s*(<\/?(?:#{@block_tags})\b[^>]*>)\s*/, "\\1")
+      |> String.trim()
+    end
+
+    test "headings" do
+      assert rendered("# One\n## Two\n### Three") == "<h1>One</h1><h2>Two</h2><h3>Three</h3>"
+    end
+
+    test "nested and ordered lists" do
+      assert rendered("- a\n- b\n  - nested") ==
+               "<ul><li>a</li><li>b<ul><li>nested</li></ul></li></ul>"
+
+      assert rendered("1. a\n2. b") == "<ol><li>a</li><li>b</li></ol>"
+    end
+
+    test "a list directly after a paragraph line" do
+      assert rendered("Intro:\n- a") == "<p>Intro:</p><ul><li>a</li></ul>"
+    end
+
+    test "task list markers stay text" do
+      assert rendered("- [ ] todo\n- [x] done") == "<ul><li>[ ] todo</li><li>[x] done</li></ul>"
+    end
+
+    test "tables" do
+      assert rendered("| a | b |\n|:--|--:|\n| 1 | **2** |") ==
+               "<table><thead><tr><th>a</th><th>b</th></tr></thead>" <>
+                 "<tbody><tr><td>1</td><td><strong>2</strong></td></tr></tbody></table>"
+    end
+
+    test "fenced code keeps the language class, newlines and escaping" do
+      html = rendered("```elixir\nx = \"<a>\"\n  y\n```")
+
+      assert html =~ ~r/<pre><code class="(language-)?elixir">/
+      assert html =~ ~s(x = "&lt;a&gt;"\n  y)
+    end
+
+    test "links with a title, relative links and images" do
+      assert rendered(~s{[x](https://a.test/p?q=1&r=2 "T")}) ==
+               ~s{<p><a href="https://a.test/p?q=1&amp;r=2" title="T">x</a></p>}
+
+      assert rendered("[x](/rooms/abc)") == ~s{<p><a href="/rooms/abc">x</a></p>}
+      assert rendered("![alt](https://a.test/i.png)") =~ ~s{src="https://a.test/i.png" alt="alt"}
+    end
+
+    test "bare URLs and angle autolinks, without trailing punctuation" do
+      assert rendered("see https://a.test/x.") ==
+               ~s{<p>see <a href="https://a.test/x">https://a.test/x</a>.</p>}
+
+      assert rendered("<https://a.test/x>") ==
+               ~s{<p><a href="https://a.test/x">https://a.test/x</a></p>}
+
+      assert rendered("`http://a.test`") == "<p><code>http://a.test</code></p>"
+    end
+
+    test "a single newline is not a line break, a trailing backslash or two spaces is" do
+      assert rendered("one\ntwo") == "<p>one\ntwo</p>"
+      assert rendered("one\\\ntwo") =~ ~r/<p>one<br ?\/>two<\/p>/
+      assert rendered("one  \ntwo") =~ ~r/<p>one<br ?\/>two<\/p>/
+    end
+
+    test "emphasis, strikethrough, quotes and straight punctuation" do
+      assert rendered("**b** *i* ~~d~~ a_b_c") ==
+               "<p><strong>b</strong> <em>i</em> <del>d</del> a_b_c</p>"
+
+      assert rendered("> q") == "<blockquote><p>q</p></blockquote>"
+      assert rendered("\"q\" -- ...") == ~s{<p>"q" -- ...</p>}
+    end
+
+    test "angle-bracket placeholders and HTML inside a line stay visible as text" do
+      assert rendered("use <room_id> or Map<K, V> or Vec<u8>") ==
+               "<p>use &lt;room_id&gt; or Map&lt;K, V&gt; or Vec&lt;u8&gt;</p>"
+
+      assert rendered("text <b>x</b>") == "<p>text &lt;b&gt;x&lt;/b&gt;</p>"
+    end
+
+    test "raw HTML at the start of a line stays visible as text" do
+      assert rendered("<room_id> is the id") == "<p>&lt;room_id&gt; is the id</p>"
+      assert rendered("<div>\nbody\n</div>") == "&lt;div&gt;\nbody\n&lt;/div&gt;"
+    end
+
+    test "resolved {sha:} and {wi:} tokens" do
+      html =
+        "{wi:7} in {sha:abcdef1 \"fix\"}"
+        |> CouncilHelpers.resolve_refs("o/r", "https://t.test/{id}")
+        |> rendered()
+
+      assert html ==
+               ~s{<p><a href="https://t.test/7">7</a> in } <>
+                 ~s{<a href="https://github.com/o/r/commit/abcdef1"><code>abcdef1</code></a> “fix”</p>}
+    end
   end
 
   # -- resolve_commit_refs --

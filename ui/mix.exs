@@ -82,7 +82,7 @@ defmodule CouncilHubUi.MixProject do
       {:dns_cluster, "~> 0.3.0"},
       {:libcluster, "~> 3.3"},
       {:bandit, "~> 1.5"},
-      {:earmark, "~> 1.4"},
+      {:mdex, "~> 0.15.4"},
       {:html_sanitize_ex, "~> 1.4"}
     ]
   end
