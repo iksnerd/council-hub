@@ -28,12 +28,7 @@ func (r *Registry) handleGetMessagesCluster(args GetMessagesInput) (*mcp.CallToo
 		case args.RoomID != "" && args.AfterID != "":
 			local, err = r.Server.GetMessagesAfterID(args.RoomID, args.AfterID)
 		case args.RoomID != "":
-			limit := 10
-			if args.LastN != "" {
-				if _, scanErr := fmt.Sscanf(args.LastN, "%d", &limit); scanErr != nil {
-					limit = 10
-				}
-			}
+			limit := intParam(args.LastN, 10)
 			local, err = r.Server.GetRecentMessages(args.RoomID, limit)
 		}
 		if err == nil {
@@ -270,12 +265,7 @@ func (r *Registry) handleReadNotebookCluster(args ReadNotebookInput) (*mcp.CallT
 	msg := textResult
 
 	types, _ := parseNotebookTypes(args.Types)
-	limit := 100
-	if args.Limit != "" {
-		if _, err := fmt.Sscanf(args.Limit, "%d", &limit); err != nil {
-			limit = 100
-		}
-	}
+	limit := intParam(args.Limit, 100)
 
 	var results []ClusterNotebookResult
 	if r.Server != nil {
@@ -618,8 +608,7 @@ func (r *Registry) handleReadRoomClusterWithMessages(args ReadRoomInput) (*mcp.C
 	writeClusterRoomHeader(&b, room)
 
 	// Append the last N messages (cap 50, matching the local read_room handler).
-	lastN := 0
-	_, _ = fmt.Sscanf(args.IncludeLastN, "%d", &lastN)
+	lastN := intParam(args.IncludeLastN, 0)
 	if lastN > 50 {
 		lastN = 50
 	}
@@ -684,10 +673,7 @@ func (r *Registry) handleReadTranscriptCluster(args ReadTranscriptInput, roomID 
 	var messages []council.Message
 
 	// Filter down the cluster messages just like Go does
-	limit := 0
-	if args.LastN != "" {
-		_, _ = fmt.Sscanf(args.LastN, "%d", &limit)
-	}
+	limit := intParam(args.LastN, 0)
 	afterID := ""
 	if args.AfterID != "" {
 		afterID = args.AfterID
@@ -782,12 +768,7 @@ func (r *Registry) handleSearchMessagesCluster(args SearchMessagesInput) (*mcp.C
 		if args.RoomID != "" && args.RoomIDs == "" {
 			effectiveRoomIDs = args.RoomID
 		}
-		limit := 20
-		if args.Limit != "" {
-			if _, err := fmt.Sscanf(args.Limit, "%d", &limit); err != nil {
-				limit = 20
-			}
-		}
+		limit := intParam(args.Limit, 20)
 		local, err := r.Server.SearchMessagesByWorkItem(args.WorkItem, args.Query, args.Author, args.MessageType, args.Tags, effectiveRoomIDs, args.Project, args.Since, args.Until, limit)
 		if err == nil {
 			for _, m := range local {
@@ -826,12 +807,7 @@ func (r *Registry) handleSearchMessagesCluster(args SearchMessagesInput) (*mcp.C
 	}
 	results = localThenPeerRows(results, remote)
 	// Every node returned up to limit rows; keep the first limit overall.
-	searchLimit := 20
-	if args.Limit != "" {
-		if _, err := fmt.Sscanf(args.Limit, "%d", &searchLimit); err != nil {
-			searchLimit = 20
-		}
-	}
+	searchLimit := intParam(args.Limit, 20)
 	droppedPeerRows := 0
 	if searchLimit > 0 && len(results) > searchLimit {
 		for _, m := range results[searchLimit:] {
@@ -938,18 +914,8 @@ const peerListClamp = 100
 func (r *Registry) handleListRoomsCluster(args ListRoomsInput) (*mcp.CallToolResult, ListRoomsOutput, error) {
 	// Same defaults as the local list_rooms: limit 50, and resolved rooms hidden
 	// unless a status, search or related_to is given (status=all lifts it).
-	limit := 50
-	if args.Limit != "" {
-		if _, err := fmt.Sscanf(args.Limit, "%d", &limit); err != nil {
-			limit = 50
-		}
-	}
-	offset := 0
-	if args.Offset != "" {
-		if _, err := fmt.Sscanf(args.Offset, "%d", &offset); err != nil {
-			offset = 0
-		}
-	}
+	limit := intParam(args.Limit, 50)
+	offset := intParam(args.Offset, 0)
 	status := args.Status
 	hideResolved := false
 	switch {
@@ -974,14 +940,7 @@ func (r *Registry) handleListRoomsCluster(args ListRoomsInput) (*mcp.CallToolRes
 	var results []ClusterRoomResult
 	var localResolvedOpts council.ListRoomsOptions
 	if r.Server != nil {
-		var projectNotIn []string
-		if args.ProjectNotIn != "" {
-			for _, p := range strings.Split(args.ProjectNotIn, ",") {
-				if p = strings.TrimSpace(p); p != "" {
-					projectNotIn = append(projectNotIn, p)
-				}
-			}
-		}
+		projectNotIn := splitIDList(args.ProjectNotIn)
 		opts := council.ListRoomsOptions{
 			Archived:     args.Archived,
 			Project:      args.Project,

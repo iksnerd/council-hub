@@ -149,6 +149,21 @@ func scanMessage(scanner interface{ Scan(...any) error }) (Message, error) {
 	return m, err
 }
 
+// scanMessages drains rows selected with messageColumns. The slice is nil for
+// zero rows. A row that fails to scan returns no messages; an iteration error
+// returns the rows read so far alongside it. The caller closes rows.
+func scanMessages(rows *sql.Rows) ([]Message, error) {
+	var msgs []Message
+	for rows.Next() {
+		m, err := scanMessage(rows)
+		if err != nil {
+			return nil, err
+		}
+		msgs = append(msgs, m)
+	}
+	return msgs, rows.Err()
+}
+
 // Server holds the database, mutex, MCP server, and logger.
 type Server struct {
 	DB                 *sql.DB

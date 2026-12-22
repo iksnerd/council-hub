@@ -139,3 +139,24 @@ func TestToolResultTextNonTextContent(t *testing.T) {
 	r := &mcp.CallToolResult{Content: []mcp.Content{(*mcp.TextContent)(nil)}}
 	_ = toolResultText(r) // just exercise the path, no panic
 }
+
+func TestIntParam(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want int
+	}{
+		{"", 7},
+		{"abc", 7},
+		{"-", 7},
+		{"99999999999999999999", 7},
+		{"10", 10},
+		{" 10", 10},
+		{"10abc", 10},
+		{"-3", -3},
+		{"0", 0},
+	} {
+		if got := intParam(tc.in, 7); got != tc.want {
+			t.Errorf("intParam(%q, 7) = %d, want %d", tc.in, got, tc.want)
+		}
+	}
+}

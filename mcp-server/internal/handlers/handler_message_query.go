@@ -95,12 +95,7 @@ func (r *Registry) handleSearchMessages(ctx context.Context, req *mcp.CallToolRe
 			if args.RoomID != "" && args.RoomIDs == "" {
 				effectiveRoomIDs = args.RoomID
 			}
-			limit := 20
-			if args.Limit != "" {
-				if _, err := fmt.Sscanf(args.Limit, "%d", &limit); err != nil {
-					limit = 20
-				}
-			}
+			limit := intParam(args.Limit, 20)
 			messages, err := r.Server.SearchMessagesSemantic(args.Query, effectiveRoomIDs, args.Project, args.Author, args.MessageType, args.Tags, args.Since, args.Until, limit)
 			if err != nil {
 				return msg(fmt.Sprintf("Error: semantic search unavailable — %s", err.Error()))
@@ -138,24 +133,13 @@ func (r *Registry) handleSearchMessages(ctx context.Context, req *mcp.CallToolRe
 	if args.IncludeRelated == "true" && args.RoomID != "" {
 		room, err := r.Server.GetRoom(args.RoomID)
 		if err == nil && room.RelatedRooms != "" {
-			allIDs := []string{args.RoomID}
-			for _, rel := range strings.Split(room.RelatedRooms, ",") {
-				rel = strings.TrimSpace(rel)
-				if rel != "" {
-					allIDs = append(allIDs, rel)
-				}
-			}
+			allIDs := append([]string{args.RoomID}, splitIDList(room.RelatedRooms)...)
 			effectiveRoomIDs = strings.Join(allIDs, ",")
 			relatedNote = fmt.Sprintf("(searched %d rooms: %s)\n\n", len(allIDs), effectiveRoomIDs)
 		}
 	}
 
-	limit := 20
-	if args.Limit != "" {
-		if _, err := fmt.Sscanf(args.Limit, "%d", &limit); err != nil {
-			limit = 20
-		}
-	}
+	limit := intParam(args.Limit, 20)
 
 	var messages []council.Message
 	var err error
@@ -327,12 +311,7 @@ func (r *Registry) getMessages(ctx context.Context, req *mcp.CallToolRequest, ar
 		if aliasErr != nil {
 			return msg("Error: " + aliasErr.Error())
 		}
-		limit := 10
-		if lastNStr != "" {
-			if _, err := fmt.Sscanf(lastNStr, "%d", &limit); err != nil {
-				limit = 10
-			}
-		}
+		limit := intParam(lastNStr, 10)
 		if limit <= 0 {
 			limit = 10
 		}
@@ -395,12 +374,7 @@ func (r *Registry) handleGetMentions(ctx context.Context, req *mcp.CallToolReque
 		return msg("Error: author is required.")
 	}
 
-	limit := 20
-	if args.Limit != "" {
-		if _, err := fmt.Sscanf(args.Limit, "%d", &limit); err != nil {
-			limit = 20
-		}
-	}
+	limit := intParam(args.Limit, 20)
 
 	if limit <= 0 || limit > 100 {
 		limit = 20

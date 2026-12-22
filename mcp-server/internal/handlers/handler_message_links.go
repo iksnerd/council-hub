@@ -147,14 +147,7 @@ func (r *Registry) handleGetLinks(ctx context.Context, req *mcp.CallToolRequest,
 }
 
 func parseDepth(s string) int {
-	if s == "" {
-		return 1
-	}
-	var d int
-	if _, err := fmt.Sscanf(s, "%d", &d); err != nil {
-		return 1
-	}
-	return d
+	return intParam(s, 1)
 }
 
 func (r *Registry) renderNeighborhood(messageID string, depth int) (*mcp.CallToolResult, ToolOutput, error) {

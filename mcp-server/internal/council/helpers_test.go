@@ -70,3 +70,14 @@ func mustPostTyped(t *testing.T, s *Server, roomID, author, content, msgType str
 	}
 	return id
 }
+
+func TestScanMessagesNoRowsIsNil(t *testing.T) {
+	s := setupTestServer(t)
+	msgs, err := s.GetMessagesAfterID("no-such-room", "")
+	if err != nil {
+		t.Fatalf("GetMessagesAfterID: %v", err)
+	}
+	if msgs != nil {
+		t.Errorf("expected a nil slice for zero rows, got %#v", msgs)
+	}
+}

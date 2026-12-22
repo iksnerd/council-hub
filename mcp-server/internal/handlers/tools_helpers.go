@@ -62,6 +62,18 @@ func splitIDList(s string) []string {
 	return ids
 }
 
+// intParam reads an integer tool param, returning def when s has no leading
+// integer (including when it is empty). It scans with Sscanf rather than Atoi so
+// that inputs tools have always accepted, such as " 10" and "10abc", still work.
+// Range clamps differ per tool and stay with the caller.
+func intParam(s string, def int) int {
+	n := def
+	if _, err := fmt.Sscanf(s, "%d", &n); err != nil {
+		return def
+	}
+	return n
+}
+
 // resolveIDList resolves each id in ids via ResolveMessageID (exact match, or a
 // unique prefix). An id that doesn't resolve is passed through unchanged — this
 // covers both "genuinely doesn't exist" (the caller's own not-found reporting,
@@ -149,11 +161,8 @@ var healthTagActions = []struct{ tag, action string }{
 func healthTagHint(tags string) string {
 	var lines []string
 	for _, ht := range healthTagActions {
-		for _, t := range strings.Split(tags, ",") {
-			if strings.TrimSpace(t) == ht.tag {
-				lines = append(lines, fmt.Sprintf("  → `%s`: %s", ht.tag, ht.action))
-				break
-			}
+		if digestHasTag(tags, ht.tag) {
+			lines = append(lines, fmt.Sprintf("  → `%s`: %s", ht.tag, ht.action))
 		}
 	}
 	if len(lines) == 0 {

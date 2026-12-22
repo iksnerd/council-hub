@@ -211,14 +211,8 @@ func (s *Server) GetMentionsAfter(author, project, afterID string, limit int) (m
 		return nil, 0, err
 	}
 	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		m, err := scanMessage(rows)
-		if err != nil {
-			return nil, 0, err
-		}
-		msgs = append(msgs, m)
-	}
-	if err := rows.Err(); err != nil {
+	msgs, err = scanMessages(rows)
+	if err != nil {
 		return nil, 0, err
 	}
 	if len(msgs) == limit {
@@ -271,15 +265,7 @@ func (s *Server) GetMentions(author, project string, limit int) ([]Message, erro
 	}
 	defer func() { _ = rows.Close() }()
 
-	var msgs []Message
-	for rows.Next() {
-		m, err := scanMessage(rows)
-		if err != nil {
-			return nil, err
-		}
-		msgs = append(msgs, m)
-	}
-	return msgs, rows.Err()
+	return scanMessages(rows)
 }
 
 // MarkRead persists a read cursor for an agent in a given room.

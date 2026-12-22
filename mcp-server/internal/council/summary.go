@@ -37,15 +37,7 @@ func (s *Server) GetTranscript(roomID string) ([]Message, error) {
 	}
 	defer func() { _ = rows.Close() }()
 
-	var msgs []Message
-	for rows.Next() {
-		m, err := scanMessage(rows)
-		if err != nil {
-			return nil, err
-		}
-		msgs = append(msgs, m)
-	}
-	return msgs, rows.Err()
+	return scanMessages(rows)
 }
 
 // GetUnsummarizedMessages returns messages after the latest summary for a room.
@@ -67,15 +59,7 @@ func (s *Server) GetUnsummarizedMessages(roomID string) ([]Message, error) {
 	}
 	defer func() { _ = rows.Close() }()
 
-	var msgs []Message
-	for rows.Next() {
-		m, err := scanMessage(rows)
-		if err != nil {
-			return nil, err
-		}
-		msgs = append(msgs, m)
-	}
-	return msgs, rows.Err()
+	return scanMessages(rows)
 }
 
 // InsertSummary inserts a summary message into a room.

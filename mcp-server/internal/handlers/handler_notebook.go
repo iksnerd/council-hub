@@ -35,11 +35,7 @@ func parseNotebookTypes(csv string) ([]string, error) {
 		return nil, nil
 	}
 	var types []string
-	for _, t := range strings.Split(csv, ",") {
-		t = strings.TrimSpace(t)
-		if t == "" {
-			continue
-		}
+	for _, t := range splitIDList(csv) {
 		if !validMessageTypes[t] {
 			return nil, fmt.Errorf("invalid message type '%s'", t)
 		}
@@ -70,14 +66,8 @@ func (r *Registry) handleReadNotebook(ctx context.Context, req *mcp.CallToolRequ
 		if args.ClusterWide == "true" {
 			return msg("Error: notebook outlines are node-local — read them without cluster_wide.")
 		}
-		level := 0
-		if args.Level != "" {
-			_, _ = fmt.Sscanf(args.Level, "%d", &level)
-		}
-		limit := 0
-		if args.Limit != "" {
-			_, _ = fmt.Sscanf(args.Limit, "%d", &limit)
-		}
+		level := intParam(args.Level, 0)
+		limit := intParam(args.Limit, 0)
 		if args.EntryID != "" {
 			level = 0 // a single-entry read exists to see the full text
 		}
@@ -108,10 +98,7 @@ func (r *Registry) handleReadNotebook(ctx context.Context, req *mcp.CallToolRequ
 		return r.handleReadNotebookCluster(args)
 	}
 
-	limit := 0
-	if args.Limit != "" {
-		_, _ = fmt.Sscanf(args.Limit, "%d", &limit)
-	}
+	limit := intParam(args.Limit, 0)
 
 	entries, err := r.Server.GetNotebookEntries(args.Project, types, args.Since, args.Until, args.AfterID, limit)
 	if err != nil {

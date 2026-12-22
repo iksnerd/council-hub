@@ -58,28 +58,11 @@ func (r *Registry) handleListRooms(ctx context.Context, req *mcp.CallToolRequest
 		return res, structured, err
 	}
 
-	limit := 50
-	if args.Limit != "" {
-		if _, err := fmt.Sscanf(args.Limit, "%d", &limit); err != nil {
-			limit = 50
-		}
-	}
+	limit := intParam(args.Limit, 50)
 
-	offset := 0
-	if args.Offset != "" {
-		if _, err := fmt.Sscanf(args.Offset, "%d", &offset); err != nil {
-			offset = 0
-		}
-	}
+	offset := intParam(args.Offset, 0)
 
-	var projectNotIn []string
-	if args.ProjectNotIn != "" {
-		for _, p := range strings.Split(args.ProjectNotIn, ",") {
-			if p = strings.TrimSpace(p); p != "" {
-				projectNotIn = append(projectNotIn, p)
-			}
-		}
-	}
+	projectNotIn := splitIDList(args.ProjectNotIn)
 
 	// Default view hides resolved rooms (they are most of a long-lived hub and
 	// rarely what the caller wants). An explicit status, a keyword search or a
@@ -243,20 +226,7 @@ func (r *Registry) handleRoomStats(ctx context.Context, req *mcp.CallToolRequest
 	msg := textResult
 
 	// Collect target room IDs from room_id and/or room_ids
-	seen := map[string]bool{}
-	var ids []string
-	if args.RoomIDs != "" {
-		for _, id := range strings.Split(args.RoomIDs, ",") {
-			id = strings.TrimSpace(id)
-			if id != "" && !seen[id] {
-				seen[id] = true
-				ids = append(ids, id)
-			}
-		}
-	}
-	if args.RoomID != "" && !seen[args.RoomID] {
-		ids = append(ids, args.RoomID)
-	}
+	ids := splitRoomIDArgs(args.RoomID, args.RoomIDs)
 	if len(ids) == 0 {
 		return msg("Error: room_id or room_ids is required.")
 	}
