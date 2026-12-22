@@ -4,6 +4,7 @@ defmodule CouncilHubUi.SeedDoctor do
   a distribution name whose host address it no longer holds.
   """
 
+  alias CouncilHubUi.{NodeIdentity, Params}
   alias CouncilHubUiWeb.CouncilHelpers
 
   @probe_timeout 2_000
@@ -30,19 +31,15 @@ defmodule CouncilHubUi.SeedDoctor do
   defp seed_hosts(seeds) do
     seeds
     |> to_string()
-    |> String.split(",", trim: true)
-    |> Enum.map(&String.trim/1)
-    |> Enum.reject(&(&1 == "" or loopback?(&1)))
+    |> Params.split_csv()
+    |> Enum.reject(&loopback?/1)
   end
 
   # A seed reached over loopback tells us nothing about addresses: the node
   # answering there legitimately advertises its LAN IP, so the comparison this
   # module exists to make is not meaningful. Same guard as NodeIdentity's
   # `checkable?` — silence beats a verdict that cannot be trusted.
-  defp loopback?(seed) do
-    host = String.downcase(CouncilHelpers.node_host(seed))
-    host in ["127.0.0.1", "localhost", "::1", "[::1]"]
-  end
+  defp loopback?(seed), do: NodeIdentity.loopback?(CouncilHelpers.node_host(seed))
 
   defp classify(seed, probe) do
     host = CouncilHelpers.node_host(seed)

@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -956,7 +957,7 @@ func (r *Registry) handleListRoomsCluster(args ListRoomsInput) (*mcp.CallToolRes
 			for _, rm := range localRooms {
 				cr := clusterRoomFromLocal(rm)
 				if la, ok := activity[rm.ID]; ok {
-					cr.LastActivity = la.UTC().Format("2006-01-02T15:04:05")
+					cr.LastActivity = la.UTC().Format(wireTimeLayout)
 				}
 				n := counts[rm.ID]
 				cr.MessageCount = &n
@@ -1044,7 +1045,7 @@ func (r *Registry) handleListRoomsCluster(args ListRoomsInput) (*mcp.CallToolRes
 		// A peer on the previous release may answer with a partial count; its
 		// warning says so. Keep it, dropping any duplicate of a list warning.
 		for _, w := range refWarnings {
-			if !containsString(warnings, w) {
+			if !slices.Contains(warnings, w) {
 				warnings = append(warnings, w)
 			}
 		}
@@ -1092,15 +1093,6 @@ func (r *Registry) countClusterResolved(listParams map[string]any) (int, []strin
 		}
 	}
 	return len(ids), warnings, true
-}
-
-func containsString(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }
 
 func (r *Registry) renderClusterRooms(args ListRoomsInput, results []ClusterRoomResult, warnings []string, omittedResolved int) (*mcp.CallToolResult, ListRoomsOutput, error) {

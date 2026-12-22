@@ -5,33 +5,37 @@ defmodule CouncilHubUi.CouncilMessages do
   import CouncilHubUi.MessageFilters
   alias CouncilHubUi.Repo
   alias CouncilHubUi.Council.{Room, Message, MentionCursor}
-  alias CouncilHubUi.{MessageAnnotations, Timestamps}
+  alias CouncilHubUi.{MessageAnnotations, Params, Timestamps}
 
   def list_messages_for_room(room_id, type_filter \\ "all") do
     # Collapse to head revisions; retracted nodes stay (rendered as tombstones).
-    base = from(m in Message, where: m.room_id == ^room_id) |> head_revisions()
-
     base =
-      if type_filter != "all",
-        do: from(m in base, where: m.message_type == ^type_filter or m.is_summary == true),
-        else: base
+      from(m in Message, where: m.room_id == ^room_id)
+      |> head_revisions()
+      |> filter_type(type_filter)
 
     Repo.all(from m in base, order_by: [desc: m.pinned, asc: m.id])
-    |> MessageAnnotations.annotate_superseded_by()
-    |> MessageAnnotations.annotate_links()
-    |> CouncilHubUi.MentionReceipts.annotate()
+    |> annotate()
   end
 
   def get_messages_since(room_id, last_id, type_filter \\ "all") do
     base =
-      from(m in Message, where: m.room_id == ^room_id and m.id > ^last_id) |> head_revisions()
-
-    base =
-      if type_filter != "all",
-        do: from(m in base, where: m.message_type == ^type_filter or m.is_summary == true),
-        else: base
+      from(m in Message, where: m.room_id == ^room_id and m.id > ^last_id)
+      |> head_revisions()
+      |> filter_type(type_filter)
 
     Repo.all(from m in base, order_by: [asc: m.id])
+    |> annotate()
+  end
+
+  # Summaries stay visible under any type filter.
+  defp filter_type(query, "all"), do: query
+
+  defp filter_type(query, type),
+    do: from(m in query, where: m.message_type == ^type or m.is_summary == true)
+
+  defp annotate(messages) do
+    messages
     |> MessageAnnotations.annotate_superseded_by()
     |> MessageAnnotations.annotate_links()
     |> CouncilHubUi.MentionReceipts.annotate()
@@ -49,11 +53,7 @@ defmodule CouncilHubUi.CouncilMessages do
         where: m.room_id == ^room_id and fragment("lower(?) LIKE ?", m.content, ^q)
       )
       |> live_messages()
-
-    base =
-      if type_filter != "all",
-        do: from(m in base, where: m.message_type == ^type_filter or m.is_summary == true),
-        else: base
+      |> filter_type(type_filter)
 
     Repo.all(from m in base, order_by: [asc: m.id], limit: 50)
   end
@@ -150,13 +150,7 @@ defmodule CouncilHubUi.CouncilMessages do
     )
   end
 
-  defp wanted_tags(csv) when is_binary(csv) do
-    csv
-    |> String.split(",")
-    |> Enum.map(&String.trim/1)
-    |> Enum.reject(&(&1 == ""))
-    |> Enum.uniq()
-  end
+  defp wanted_tags(csv) when is_binary(csv), do: csv |> Params.split_csv() |> Enum.uniq()
 
   defp wanted_tags(_), do: []
 
@@ -216,14 +210,7 @@ defmodule CouncilHubUi.CouncilMessages do
     Repo.all(
       from m in mention_base(author, project),
         order_by: [desc: m.timestamp],
-        limit: ^limit,
-        select: %{
-          id: m.id,
-          room_id: m.room_id,
-          author: m.author,
-          content: m.content,
-          timestamp: m.timestamp
-        }
+        limit: ^limit
     )
   end
 
@@ -242,14 +229,7 @@ defmodule CouncilHubUi.CouncilMessages do
       from m in mention_base(author, project),
         where: m.id > ^cursor,
         order_by: [asc: m.id],
-        limit: ^limit,
-        select: %{
-          id: m.id,
-          room_id: m.room_id,
-          author: m.author,
-          content: m.content,
-          timestamp: m.timestamp
-        }
+        limit: ^limit
     )
   end
 
@@ -259,7 +239,16 @@ defmodule CouncilHubUi.CouncilMessages do
     pattern = "%#{author}%"
 
     base =
-      from(m in Message, where: like(m.mentions, ^pattern) and m.mentions != "")
+      from(m in Message,
+        where: like(m.mentions, ^pattern) and m.mentions != "",
+        select: %{
+          id: m.id,
+          room_id: m.room_id,
+          author: m.author,
+          content: m.content,
+          timestamp: m.timestamp
+        }
+      )
       |> live_messages()
 
     if project in [nil, ""],

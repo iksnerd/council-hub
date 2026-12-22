@@ -2,6 +2,7 @@ package council
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -103,9 +104,7 @@ func (s *Server) GetNotebookEntries(project string, types []string, since, until
 	}
 
 	// Flip DESC-limited rows back to chronological order.
-	for i, j := 0, len(entries)-1; i < j; i, j = i+1, j-1 {
-		entries[i], entries[j] = entries[j], entries[i]
-	}
+	slices.Reverse(entries)
 	return entries, nil
 }
 

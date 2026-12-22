@@ -561,9 +561,10 @@ var notebookOutlineMaxChars = 60000
 
 // capOutline cuts text at the last complete entry (every entry ends with a
 // "*(entry ID)*" line) when it exceeds the cap; under the cap it is unchanged.
-func capOutline(text string) string {
+// omittedChars is zero exactly when nothing was cut.
+func capOutline(text string) (capped string, omittedChars int) {
 	if utf8.RuneCountInString(text) <= notebookOutlineMaxChars {
-		return text
+		return text, 0
 	}
 	// Cut on a rune boundary: the cap counts characters, not bytes.
 	cut := text
@@ -578,8 +579,9 @@ func capOutline(text string) string {
 	if i := strings.LastIndex(cut, ")*\n"); i >= 0 {
 		cut = cut[:i+3]
 	}
+	omittedChars = utf8.RuneCountInString(text) - utf8.RuneCountInString(cut)
 	return fmt.Sprintf("%s\n[truncated: output passed %d characters; %d characters omitted. Retry with level=1 and status=open, or narrow with search, project or limit.]\n",
-		cut, notebookOutlineMaxChars, utf8.RuneCountInString(text)-utf8.RuneCountInString(cut))
+		cut, notebookOutlineMaxChars, omittedChars), omittedChars
 }
 
 // renderOutline serves read_notebook(notebook_id=...): the curated outline
@@ -629,7 +631,12 @@ func (r *Registry) renderOutline(notebookID string, level int, f council.Outline
 	if err != nil {
 		return textResult(fmt.Sprintf("Error: %s", err.Error()))
 	}
-	return textResult(capOutline(text))
+	capped, omittedChars := capOutline(text)
+	result, output, err := textResult(capped)
+	if omittedChars > 0 {
+		result.Meta = mcp.Meta{"truncated": true, "omitted_chars": omittedChars, "cap": notebookOutlineMaxChars}
+	}
+	return result, output, err
 }
 
 // outlineText renders a notebook outline as markdown (also used for the

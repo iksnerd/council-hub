@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -250,14 +251,9 @@ func (s *Server) GetMessagesByIDs(ids []string) ([]Message, error) {
 		return nil, nil
 	}
 
-	placeholders := make([]string, len(ids))
-	args := make([]any, len(ids))
-	for i, id := range ids {
-		placeholders[i] = "?"
-		args[i] = id
-	}
+	placeholders, args := inClause(ids)
 
-	query := fmt.Sprintf(`SELECT %s FROM messages WHERE id IN (%s) ORDER BY id ASC`, messageColumns, strings.Join(placeholders, ","))
+	query := fmt.Sprintf(`SELECT %s FROM messages WHERE id IN (%s) ORDER BY id ASC`, messageColumns, placeholders)
 	rows, err := s.DB.Query(query, args...)
 	if err != nil {
 		return nil, err
@@ -295,9 +291,7 @@ func (s *Server) GetRecentMessages(roomID string, limit int) ([]Message, error) 
 	}
 
 	// Reverse to chronological order
-	for i, j := 0, len(msgs)-1; i < j; i, j = i+1, j-1 {
-		msgs[i], msgs[j] = msgs[j], msgs[i]
-	}
+	slices.Reverse(msgs)
 	return msgs, nil
 }
 
@@ -338,9 +332,7 @@ func (s *Server) GetMessagesPage(roomID, afterID, beforeID string, limit int) (m
 		msgs = msgs[:limit]
 	}
 	if order == "DESC" {
-		for i, j := 0, len(msgs)-1; i < j; i, j = i+1, j-1 {
-			msgs[i], msgs[j] = msgs[j], msgs[i]
-		}
+		slices.Reverse(msgs)
 	}
 	return msgs, hasMore, nil
 }
@@ -426,6 +418,70 @@ func tagsClause(alias, tagsCSV string) (string, []any) {
 	return clause, args
 }
 
+// inClause returns the "?,?,..." list for an IN (...) over ids, and the ids as
+// query args in the same order. No ids gives an empty list and no args.
+func inClause(ids []string) (string, []any) {
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	return strings.TrimSuffix(strings.Repeat("?,", len(ids)), ","), args
+}
+
+// roomFilterClause narrows to one room id or a comma-separated list of them.
+func roomFilterClause(roomID string) (string, []any) {
+	if roomID == "" {
+		return "", nil
+	}
+	parts := strings.Split(roomID, ",")
+	if len(parts) == 1 {
+		return ` AND m.room_id = ?`, []any{strings.TrimSpace(parts[0])}
+	}
+	var roomIDs []string
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			roomIDs = append(roomIDs, p)
+		}
+	}
+	if len(roomIDs) == 0 {
+		return "", nil
+	}
+	placeholders, args := inClause(roomIDs)
+	return ` AND m.room_id IN (` + placeholders + `)`, args
+}
+
+// authorTypeTagsClause builds the author, message type and tags search filters.
+func authorTypeTagsClause(author, messageType, tags string) (string, []any) {
+	var clause string
+	var args []any
+	if author != "" {
+		clause += ` AND m.author = ?`
+		args = append(args, author)
+	}
+	if messageType != "" {
+		clause += ` AND m.message_type = ?`
+		args = append(args, messageType)
+	}
+	tagSQL, tagArgs := tagsClause("m", tags)
+	return clause + tagSQL, append(args, tagArgs...)
+}
+
+// timeRangeClause bounds the message timestamp; an empty bound adds no filter.
+func timeRangeClause(since, until string) (string, []any) {
+	var clause string
+	var args []any
+	since, until = NormalizeTimestamp(since, false), NormalizeTimestamp(until, true)
+	if since != "" {
+		clause += ` AND m.timestamp >= ?`
+		args = append(args, since)
+	}
+	if until != "" {
+		clause += ` AND m.timestamp <= ?`
+		args = append(args, until)
+	}
+	return clause, args
+}
+
 // SearchMessagesByWorkItem is SearchMessages narrowed to messages containing the
 // literal token {wi:workItem}. An empty workItem adds no filter. The match is
 // exact and case-sensitive (instr, not LIKE, so "_" in an id is not a wildcard);
@@ -457,52 +513,20 @@ func (s *Server) SearchMessagesByWorkItem(workItem, query, author, messageType, 
 		where += ` AND instr(m.content, ?) > 0`
 		args = append(args, "{wi:"+workItem+"}")
 	}
-	if author != "" {
-		where += ` AND m.author = ?`
-		args = append(args, author)
-	}
-	if messageType != "" {
-		where += ` AND m.message_type = ?`
-		args = append(args, messageType)
-	}
-	if c, a := tagsClause("m", tags); c != "" {
-		where += c
-		args = append(args, a...)
-	}
-	if roomID != "" {
-		// Support comma-separated room IDs for batch filtering
-		parts := strings.Split(roomID, ",")
-		if len(parts) == 1 {
-			where += ` AND m.room_id = ?`
-			args = append(args, strings.TrimSpace(parts[0]))
-		} else {
-			placeholders := make([]string, 0, len(parts))
-			for _, p := range parts {
-				p = strings.TrimSpace(p)
-				if p != "" {
-					placeholders = append(placeholders, "?")
-					args = append(args, p)
-				}
-			}
-			if len(placeholders) > 0 {
-				where += ` AND m.room_id IN (` + strings.Join(placeholders, ",") + `)`
-			}
-		}
-	}
+	fieldSQL, fieldArgs := authorTypeTagsClause(author, messageType, tags)
+	where += fieldSQL
+	args = append(args, fieldArgs...)
+	roomSQL, roomArgs := roomFilterClause(roomID)
+	where += roomSQL
+	args = append(args, roomArgs...)
 	if project != "" {
 		join += ` JOIN rooms r ON m.room_id = r.id`
 		where += ` AND r.project = ?`
 		args = append(args, normalizeProject(project))
 	}
-	since, until = NormalizeTimestamp(since, false), NormalizeTimestamp(until, true)
-	if since != "" {
-		where += ` AND m.timestamp >= ?`
-		args = append(args, since)
-	}
-	if until != "" {
-		where += ` AND m.timestamp <= ?`
-		args = append(args, until)
-	}
+	timeSQL, timeArgs := timeRangeClause(since, until)
+	where += timeSQL
+	args = append(args, timeArgs...)
 
 	if limit <= 0 || limit > 100 {
 		limit = 20

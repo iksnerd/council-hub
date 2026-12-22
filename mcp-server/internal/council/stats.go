@@ -46,10 +46,10 @@ func (s *Server) GetRoomStats(roomID string) (RoomStats, error) {
 		return stats, err
 	}
 	if firstMsg.Valid {
-		stats.FirstMessage, _ = time.Parse("2006-01-02 15:04:05", firstMsg.String)
+		stats.FirstMessage, _ = time.Parse(storedTimeLayout, firstMsg.String)
 	}
 	if lastMsg.Valid {
-		stats.LastMessage, _ = time.Parse("2006-01-02 15:04:05", lastMsg.String)
+		stats.LastMessage, _ = time.Parse(storedTimeLayout, lastMsg.String)
 	}
 	if latestID.Valid {
 		stats.LatestMessageID = latestID.String
@@ -265,16 +265,11 @@ func (s *Server) GetPinnedExcerpts(roomIDs []string) map[string]string {
 		return excerpts
 	}
 
-	placeholders := make([]string, len(roomIDs))
-	args := make([]any, len(roomIDs))
-	for i, id := range roomIDs {
-		placeholders[i] = "?"
-		args[i] = id
-	}
+	placeholders, args := inClause(roomIDs)
 
 	query := fmt.Sprintf(
 		`SELECT room_id, content, retracted_at, retracted_by FROM messages WHERE pinned = 1 AND `+headClause("")+` AND room_id IN (%s)`,
-		strings.Join(placeholders, ","),
+		placeholders,
 	)
 	rows, err := s.DB.Query(query, args...)
 	if err != nil {
@@ -365,11 +360,8 @@ func (s *Server) GetLastActivity() map[string]time.Time {
 		case time.Time:
 			out[roomID] = v.UTC()
 		case string:
-			for _, layout := range []string{"2006-01-02 15:04:05", time.RFC3339, "2006-01-02T15:04:05Z", "2006-01-02 15:04:05.999999999-07:00"} {
-				if t, perr := time.Parse(layout, v); perr == nil {
-					out[roomID] = t.UTC()
-					break
-				}
+			if t := parseStoredTime(v); !t.IsZero() {
+				out[roomID] = t.UTC()
 			}
 		}
 	}

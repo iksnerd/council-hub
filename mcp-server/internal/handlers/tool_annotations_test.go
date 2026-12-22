@@ -172,7 +172,7 @@ func toolListingChars(t *testing.T) (total int, perTool map[string]int) {
 // description that grows should be a decision, not drift. Raise the ceiling
 // deliberately in the same change that adds the text.
 func TestToolListingSizeCeiling(t *testing.T) {
-	const ceiling = 33000
+	const ceiling = 31500
 	const perToolCeiling = 4500
 	total, perTool := toolListingChars(t)
 	t.Logf("tools/list prose: %d chars across %d tools", total, len(perTool))

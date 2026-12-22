@@ -10,7 +10,7 @@ defmodule CouncilHubUiWeb.StatusLive do
   require Logger
 
   alias CouncilHubUi.{ClusterCookie, ClusterManager, HealthStats, McpClient}
-  import CouncilHubUiWeb.CouncilHelpers, only: [short_node: 1]
+  import CouncilHubUiWeb.CouncilHelpers, only: [present?: 1, short_node: 1]
 
   @refresh_interval 5_000
 
@@ -202,8 +202,4 @@ defmodule CouncilHubUiWeb.StatusLive do
   defp maybe(list, false, _msg), do: list
 
   defp loopback?(node), do: String.contains?(node, ["@127.0.0.1", "@localhost"])
-
-  defp present?(nil), do: false
-  defp present?(""), do: false
-  defp present?(_), do: true
 end

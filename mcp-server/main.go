@@ -234,7 +234,7 @@ func loggingMiddleware(logger *slog.Logger) mcp.Middleware {
 			start := time.Now()
 			toolName := ""
 			if method == "tools/call" {
-				if p, ok := req.GetParams().(*mcp.CallToolParams); ok && p != nil {
+				if p, ok := req.GetParams().(*mcp.CallToolParamsRaw); ok && p != nil {
 					toolName = p.Name
 				}
 			}

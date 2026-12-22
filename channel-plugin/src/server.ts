@@ -164,11 +164,15 @@ let mcpSession: string | null = null;
 // `mcpSession` with whichever happens to resolve last.
 let handshakeInFlight: Promise<string> | null = null;
 
-// Adds `Authorization: Bearer <token>` when the hub is token-protected.
-function withAuth(config: Config, headers: Record<string, string>): Record<string, string> {
-  return config.authToken
-    ? { ...headers, Authorization: `Bearer ${config.authToken}` }
-    : headers;
+// Request headers for the MCP endpoint; adds `Authorization` when the hub is
+// token-protected.
+function mcpHeaders(config: Config, sessionId?: string): Record<string, string> {
+  return {
+    "Content-Type": "application/json",
+    Accept: "application/json, text/event-stream",
+    ...(sessionId ? { "Mcp-Session-Id": sessionId } : {}),
+    ...(config.authToken ? { Authorization: `Bearer ${config.authToken}` } : {}),
+  };
 }
 
 // Test hook: forget the cached MCP session.
@@ -213,10 +217,7 @@ async function parseRpcResponse(resp: Response): Promise<RpcResponse> {
 async function mcpHandshake(config: Config): Promise<string> {
   const resp = await fetch(config.mcpUrl, {
     method: "POST",
-    headers: withAuth(config, {
-      "Content-Type": "application/json",
-      Accept: "application/json, text/event-stream",
-    }),
+    headers: mcpHeaders(config),
     body: JSON.stringify({
       jsonrpc: "2.0",
       id: 0,
@@ -245,11 +246,7 @@ async function mcpHandshake(config: Config): Promise<string> {
   // Complete the handshake — the server rejects tools/call until this arrives.
   await fetch(config.mcpUrl, {
     method: "POST",
-    headers: withAuth(config, {
-      "Content-Type": "application/json",
-      Accept: "application/json, text/event-stream",
-      "Mcp-Session-Id": sessionId,
-    }),
+    headers: mcpHeaders(config, sessionId),
     body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
   }).catch((err) => {
     // Not fatal here — postToRoom's 404/error-message retry recovers if the
@@ -294,11 +291,7 @@ export async function postToRoom(
 
     const resp = await fetch(config.mcpUrl, {
       method: "POST",
-      headers: withAuth(config, {
-        "Content-Type": "application/json",
-        Accept: "application/json, text/event-stream",
-        "Mcp-Session-Id": session,
-      }),
+      headers: mcpHeaders(config, session),
       body: JSON.stringify(body),
     });
 

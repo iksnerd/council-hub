@@ -1,6 +1,8 @@
 defmodule CouncilHubUi.CouncilFormat do
   @moduledoc "Transcript formatting helpers. Called via CouncilHubUi.Council facade."
 
+  import CouncilHubUiWeb.CouncilHelpers, only: [present?: 1]
+
   def format_transcript(room, messages) do
     header =
       ["# COUNCIL ROOM: #{room.id}"]
@@ -50,10 +52,6 @@ defmodule CouncilHubUi.CouncilFormat do
 
   defp format_ts(nil), do: ""
   defp format_ts(dt), do: Calendar.strftime(dt, "%Y-%m-%d %H:%M:%S")
-
-  defp present?(nil), do: false
-  defp present?(""), do: false
-  defp present?(_), do: true
 
   defp maybe_append(lines, value, fmt) do
     if present?(value), do: lines ++ [fmt.(value)], else: lines

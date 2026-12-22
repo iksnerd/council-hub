@@ -4,12 +4,7 @@
   <div class="max-w-2xl mx-auto">
     <%!-- Header --%>
     <div class="flex items-center gap-3 mb-6">
-      <.link
-        navigate={~p"/"}
-        class="text-[11px] font-mono text-[var(--ch-text-lo)] hover:text-[var(--ch-text-hi)] border border-[var(--ch-border)] rounded px-2 py-1"
-      >
-        ← dashboard
-      </.link>
+      <.dashboard_link />
       <h1 class="text-[13px] font-semibold text-[var(--ch-text-hi)] tracking-widest uppercase">
         Status
       </h1>
@@ -49,24 +44,11 @@
       </p>
       <p class="text-[11px] mb-3 text-[var(--ch-text-lo)]">{@trusted_line}</p>
       <div class="flex flex-wrap gap-2">
-        <span class={[
-          "text-[10px] font-mono rounded px-2 py-1 border",
-          if(@distributed?,
-            do: "bg-emerald-500/10 text-emerald-300 border-emerald-500/20",
-            else: "bg-red-500/10 text-red-300 border-red-500/20"
-          )
-        ]}>
-          {if @distributed?, do: "distributed ✓", else: "not distributed"}
-        </span>
-        <span class={[
-          "text-[10px] font-mono rounded px-2 py-1 border",
-          if(@cookie_set?,
-            do: "bg-emerald-500/10 text-emerald-300 border-emerald-500/20",
-            else: "bg-amber-500/10 text-amber-300 border-amber-500/20"
-          )
-        ]}>
-          {if @cookie_set?, do: "cookie set ✓", else: "no RELEASE_COOKIE"}
-        </span>
+        <.node_badges
+          distributed?={@distributed?}
+          cookie_set?={@cookie_set?}
+          undistributed_label="not distributed"
+        />
         <%= if @ip_status.drifted? do %>
           <span
             class="text-[10px] font-mono rounded px-2 py-1 border bg-red-500/10 text-red-300 border-red-500/20"

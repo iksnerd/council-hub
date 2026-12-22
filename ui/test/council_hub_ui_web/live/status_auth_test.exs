@@ -3,20 +3,9 @@ defmodule CouncilHubUiWeb.StatusAuthTest do
   use CouncilHubUiWeb.ConnCase, async: false
 
   import Phoenix.LiveViewTest
+  import CouncilHubUi.AppEnv
 
-  defp with_token(token, fun) do
-    previous = Application.get_env(:council_hub_ui, :auth_token)
-    Application.put_env(:council_hub_ui, :auth_token, token)
-
-    try do
-      fun.()
-    after
-      case previous do
-        nil -> Application.delete_env(:council_hub_ui, :auth_token)
-        val -> Application.put_env(:council_hub_ui, :auth_token, val)
-      end
-    end
-  end
+  defp with_token(token, fun), do: with_app_env(:auth_token, token, fun)
 
   test "shows Authentication: on", %{conn: conn} do
     with_token("test-token-0123456789abcdef", fn ->

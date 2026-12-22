@@ -164,22 +164,16 @@ defmodule CouncilHubUiWeb.CouncilLivePolling do
 
   def poll_rooms_full(socket, latest) do
     {rooms, db_connected} = load_rooms()
-    new_counts = safe_room_counts(db_connected)
-    new_participants = safe_participant_counts(db_connected)
-    new_latest_ids = safe_latest_ids(db_connected)
 
     socket =
-      assign(socket,
-        rooms: rooms,
-        rooms_by_project: group_rooms_by_project(rooms),
-        room_counts: new_counts,
-        participant_counts: new_participants,
-        latest_ids: new_latest_ids,
-        synthesis_flags: safe_synthesis_flags(db_connected),
-        type_counts: safe_type_counts(db_connected),
-        time_ranges: safe_time_ranges(db_connected),
-        db_connected: db_connected,
-        last_room_update: latest
+      assign(
+        socket,
+        [
+          rooms: rooms,
+          rooms_by_project: group_rooms_by_project(rooms),
+          db_connected: db_connected,
+          last_room_update: latest
+        ] ++ load_aggregates(db_connected)
       )
 
     # Update active room status if changed
@@ -222,6 +216,18 @@ defmodule CouncilHubUiWeb.CouncilLivePolling do
     Council.latest_room_update()
   rescue
     _e in [DBConnection.ConnectionError, Exqlite.Error] -> nil
+  end
+
+  @doc "The per-room aggregate assigns behind the sidebar."
+  def load_aggregates(db_connected) do
+    [
+      room_counts: safe_room_counts(db_connected),
+      participant_counts: safe_participant_counts(db_connected),
+      latest_ids: safe_latest_ids(db_connected),
+      synthesis_flags: safe_synthesis_flags(db_connected),
+      type_counts: safe_type_counts(db_connected),
+      time_ranges: safe_time_ranges(db_connected)
+    ]
   end
 
   # -- Safe aggregate wrappers --

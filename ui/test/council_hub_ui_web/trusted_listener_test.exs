@@ -4,6 +4,8 @@ defmodule CouncilHubUiWeb.TrustedListenerTest do
 
   import Phoenix.LiveViewTest
 
+  import CouncilHubUi.AppEnv
+
   alias CouncilHubUi.TrustedListener
   alias CouncilHubUiWeb.Plugs.TrustedEntry
 
@@ -19,20 +21,6 @@ defmodule CouncilHubUiWeb.TrustedListenerTest do
       conn = %{conn | remote_ip: {172, 17, 0, 1}}
       mod = Keyword.fetch!(next, :next)
       mod.call(conn, mod.init(Keyword.get(next, :opts, [])))
-    end
-  end
-
-  defp with_env(key, value, fun) do
-    previous = Application.get_env(:council_hub_ui, key)
-    Application.put_env(:council_hub_ui, key, value)
-
-    try do
-      fun.()
-    after
-      case previous do
-        nil -> Application.delete_env(:council_hub_ui, key)
-        val -> Application.put_env(:council_hub_ui, key, val)
-      end
     end
   end
 
@@ -135,7 +123,7 @@ defmodule CouncilHubUiWeb.TrustedListenerTest do
 
   describe "main port (token enforced)" do
     test "forged marker header is deleted and gives no bypass", %{conn: conn} do
-      with_env(:auth_token, @token, fn ->
+      with_app_env(:auth_token, @token, fn ->
         for forged <- [TrustedListener.secret(), "deadbeef0123456789"] do
           resp =
             %{conn | remote_ip: @outside}
@@ -153,7 +141,7 @@ defmodule CouncilHubUiWeb.TrustedListenerTest do
 
   describe "real listeners" do
     test "trusted port serves pages without credentials, main port does not" do
-      with_env(:auth_token, @token, fn ->
+      with_app_env(:auth_token, @token, fn ->
         trusted = listen(:trusted_http, trusted_plug())
         main = listen(:main_http, main_plug())
 
@@ -167,7 +155,7 @@ defmodule CouncilHubUiWeb.TrustedListenerTest do
     end
 
     test "a forged marker header on the main port gives no bypass" do
-      with_env(:auth_token, @token, fn ->
+      with_app_env(:auth_token, @token, fn ->
         main = listen(:main_http, main_plug())
 
         for forged <- [TrustedListener.secret(), "deadbeef0123456789"] do
@@ -177,7 +165,7 @@ defmodule CouncilHubUiWeb.TrustedListenerTest do
     end
 
     test "/socket: trusted port connects without a token, main port does not" do
-      with_env(:auth_token, @token, fn ->
+      with_app_env(:auth_token, @token, fn ->
         trusted = listen(:trusted_ws, trusted_plug())
         main = listen(:main_ws, main_plug())
 
@@ -192,7 +180,7 @@ defmodule CouncilHubUiWeb.TrustedListenerTest do
     end
 
     test "the Origin rule holds on both listeners" do
-      with_env(:auth_token, @token, fn ->
+      with_app_env(:auth_token, @token, fn ->
         trusted = listen(:trusted_ws, trusted_plug())
         main = listen(:main_ws, main_plug())
         origin = [{"Origin", "http://web-page.example"}]
@@ -205,14 +193,14 @@ defmodule CouncilHubUiWeb.TrustedListenerTest do
 
   describe "reporting" do
     test "/status line and cluster output show trusted_listener", %{conn: conn} do
-      with_env(:trusted_port, 4001, fn ->
+      with_app_env(:trusted_port, 4001, fn ->
         {:ok, _view, html} = live(conn, "/status")
         assert html =~ "Trusted local listener: on (port 4001; publish it on loopback only)"
         body = conn |> get("/api/internal/cluster/nodes") |> json_response(200)
         assert body["trusted_listener"] == true
       end)
 
-      with_env(:trusted_port, nil, fn ->
+      with_app_env(:trusted_port, nil, fn ->
         {:ok, _view, html} = live(conn, "/status")
         assert html =~ "Trusted local listener: off"
         body = conn |> get("/api/internal/cluster/nodes") |> json_response(200)

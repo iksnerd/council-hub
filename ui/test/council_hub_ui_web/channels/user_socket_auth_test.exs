@@ -2,25 +2,14 @@ defmodule CouncilHubUiWeb.UserSocketAuthTest do
   # Not async: toggles the global :auth_token application env.
   use ExUnit.Case, async: false
   import Phoenix.ChannelTest
+  import CouncilHubUi.AppEnv
   import Plug.Conn
   import Phoenix.ConnTest, only: [build_conn: 0, get: 2]
 
   @endpoint CouncilHubUiWeb.Endpoint
   @token "test-token-0123456789abcdef"
 
-  defp with_token(token, fun) do
-    previous = Application.get_env(:council_hub_ui, :auth_token)
-    Application.put_env(:council_hub_ui, :auth_token, token)
-
-    try do
-      fun.()
-    after
-      case previous do
-        nil -> Application.delete_env(:council_hub_ui, :auth_token)
-        val -> Application.put_env(:council_hub_ui, :auth_token, val)
-      end
-    end
-  end
+  defp with_token(token, fun), do: with_app_env(:auth_token, token, fun)
 
   defp connect_with(headers),
     do: connect(CouncilHubUiWeb.UserSocket, %{}, connect_info: %{x_headers: headers})

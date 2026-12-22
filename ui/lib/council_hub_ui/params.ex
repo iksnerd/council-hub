@@ -1,10 +1,25 @@
 defmodule CouncilHubUi.Params do
   @moduledoc """
-  Shared "parse a limit/offset param, clamp it, fall back to a default"
-  helper — every read-side query module and the cluster controller
-  reimplemented this with slightly different (and in one case inconsistent)
-  bounds-checking. `clamp_int/3` is the single source of truth.
+  Shared parsers for request params and env settings: limit/offset clamping
+  (`clamp_int/3` is the single source of truth, after read-side modules
+  reimplemented it inconsistently), comma-separated lists and off switches.
   """
+
+  @doc """
+  Splits a comma-separated string into trimmed, non-blank items.
+
+      iex> CouncilHubUi.Params.split_csv(" a, ,b,")
+      ["a", "b"]
+  """
+  def split_csv(csv) when is_binary(csv) do
+    csv |> String.split(",") |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
+  end
+
+  @doc "For settings that are on unless given off/0/false/no (any case)."
+  def switch_on?(nil), do: true
+
+  def switch_on?(value) when is_binary(value),
+    do: String.downcase(String.trim(value)) not in ["off", "0", "false", "no"]
 
   @doc """
   Coerces `value` (an integer, a numeric string, or nil/"") to an integer

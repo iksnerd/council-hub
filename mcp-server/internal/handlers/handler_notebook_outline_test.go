@@ -832,12 +832,51 @@ func TestCapOutlineKeepsValidUTF8(t *testing.T) {
 	notebookOutlineMaxChars = 101
 	defer func() { notebookOutlineMaxChars = old }()
 	text := strings.Repeat("é", 150) // 300 bytes, 150 runes, no entry boundary
-	out := capOutline(text)
+	out, _ := capOutline(text)
 	if !utf8.ValidString(out) {
 		t.Fatalf("capOutline produced invalid UTF-8: %q", out)
 	}
 	if !strings.Contains(out, "truncated") || !strings.Contains(out, "49 characters omitted") {
 		t.Fatalf("unexpected notice or count: %q", out)
+	}
+}
+
+func TestReadNotebookTruncationMeta(t *testing.T) {
+	cs, _ := setupIntegrationTest(t)
+	callTool(t, cs, "edit_notebook", map[string]any{"action": "create", "notebook_id": "meta-notes", "title": "Meta"})
+	for i := 0; i < 30; i++ {
+		callTool(t, cs, "edit_notebook", map[string]any{"action": "add", "notebook_id": "meta-notes", "kind": "task", "prose": strings.Repeat("x", 100)})
+	}
+	read := map[string]any{"notebook_id": "meta-notes"}
+	full := resultText(callTool(t, cs, "read_notebook", read))
+
+	old := notebookOutlineMaxChars
+	notebookOutlineMaxChars = 1500
+	defer func() { notebookOutlineMaxChars = old }()
+
+	res := callTool(t, cs, "read_notebook", read)
+	kept, _, found := strings.Cut(resultText(res), "\n[truncated")
+	if !found {
+		t.Fatalf("missing truncation notice:\n%s", resultText(res))
+	}
+	// JSON numbers arrive as float64 on the client side.
+	want := map[string]any{
+		"truncated":     true,
+		"omitted_chars": float64(utf8.RuneCountInString(full) - utf8.RuneCountInString(kept)),
+		"cap":           float64(1500),
+	}
+	for k, v := range want {
+		if res.Meta[k] != v {
+			t.Errorf("_meta[%q] = %v, want %v", k, res.Meta[k], v)
+		}
+	}
+
+	notebookOutlineMaxChars = 1_000_000
+	res = callTool(t, cs, "read_notebook", read)
+	for k := range want {
+		if v, ok := res.Meta[k]; ok {
+			t.Errorf("under the cap _meta[%q] = %v, want absent", k, v)
+		}
 	}
 }
 

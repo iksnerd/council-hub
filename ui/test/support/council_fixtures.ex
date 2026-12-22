@@ -3,6 +3,25 @@ defmodule CouncilHubUi.CouncilFixtures do
 
   alias CouncilHubUi.Repo
 
+  # The Go server owns these tables; the Ecto test schema does not create them.
+  def create_mention_acks_table do
+    Repo.query!(
+      "CREATE TABLE IF NOT EXISTS mention_acks (agent TEXT NOT NULL, message_id TEXT NOT NULL, acked_at DATETIME DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (agent, message_id))"
+    )
+  end
+
+  def create_agent_seen_table do
+    Repo.query!(
+      "CREATE TABLE IF NOT EXISTS agent_seen (agent TEXT PRIMARY KEY, last_seen_at DATETIME DEFAULT CURRENT_TIMESTAMP, last_tool TEXT DEFAULT '')"
+    )
+  end
+
+  def create_mention_cursors_table do
+    Repo.query!(
+      "CREATE TABLE IF NOT EXISTS mention_cursors (agent TEXT PRIMARY KEY, cursor_message_id TEXT NOT NULL, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)"
+    )
+  end
+
   def create_room(attrs \\ %{}) do
     defaults = %{
       id: "test-room-#{System.unique_integer([:positive])}",

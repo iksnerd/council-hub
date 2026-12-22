@@ -297,10 +297,7 @@ defmodule CouncilHubUi.ClusterMixedVersionTest do
 
   describe "get_unseen_mentions/2 against a peer without a per-node mention cursor" do
     test "retries with get_mentions, marks the rows untracked and warns once" do
-      # The Go server owns this table; the Ecto test schema does not create it.
-      CouncilHubUi.Repo.query!(
-        "CREATE TABLE IF NOT EXISTS mention_cursors (agent TEXT PRIMARY KEY, cursor_message_id TEXT NOT NULL, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)"
-      )
+      create_mention_cursors_table()
 
       create_room(%{id: "mine", project: "p"})
       create_message(%{room_id: "mine", author: "alice", mentions: "claude", content: "local"})

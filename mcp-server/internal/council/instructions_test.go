@@ -18,6 +18,7 @@ func TestServerInstructionsContent(t *testing.T) {
 		"Private rooms (visibility=private) are node-local",
 		"cluster_wide=false",
 		"Quote list params (tags, mentions) in JSON",
+		"To close a thread you need",
 	} {
 		if !strings.Contains(serverInstructions, want) {
 			t.Errorf("instructions missing %q", want)

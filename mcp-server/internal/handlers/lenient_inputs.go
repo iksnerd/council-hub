@@ -79,9 +79,9 @@ func stringifyForStructFields(data []byte, t reflect.Type) ([]byte, error) {
 		case bytes.Equal(v, []byte("null")):
 			delete(raw, k)
 		case bytes.Equal(v, []byte("true")), bytes.Equal(v, []byte("false")):
-			raw[k] = mustMarshalString(string(v))
+			raw[k] = mustMarshal(string(v))
 		case v[0] == '-' || (v[0] >= '0' && v[0] <= '9'):
-			raw[k] = mustMarshalString(string(v))
+			raw[k] = mustMarshal(string(v))
 		case v[0] == '[':
 			var items []json.RawMessage
 			if err := json.Unmarshal(v, &items); err != nil {
@@ -97,13 +97,11 @@ func stringifyForStructFields(data []byte, t reflect.Type) ([]byte, error) {
 					parts = append(parts, s)
 				}
 			}
-			raw[k] = mustMarshalString(strings.Join(parts, ","))
+			raw[k] = mustMarshal(strings.Join(parts, ","))
 		}
 	}
 	return json.Marshal(raw)
 }
-
-func mustMarshalString(s string) json.RawMessage { b, _ := json.Marshal(s); return b }
 
 // plainTool adapts a text-only handler so the SDK neither derives an
 // outputSchema nor emits structuredContent for it. Registering such a handler
@@ -163,7 +161,7 @@ func coerceValue(raw json.RawMessage, spec propSpec) (json.RawMessage, bool) {
 		case "string":
 			if bytes.Equal(trimmed, []byte("true")) || bytes.Equal(trimmed, []byte("false")) ||
 				trimmed[0] == '-' || (trimmed[0] >= '0' && trimmed[0] <= '9') {
-				return mustMarshalString(string(trimmed)), true
+				return mustMarshal(string(trimmed)), true
 			}
 		case "integer":
 			if n, err := strconv.ParseInt(string(trimmed), 10, 64); err == nil {

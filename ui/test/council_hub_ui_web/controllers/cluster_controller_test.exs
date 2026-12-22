@@ -630,10 +630,7 @@ defmodule CouncilHubUiWeb.ClusterControllerTest do
     end
 
     test "unseen returns this node's mentions after its own cursor, oldest first", %{conn: conn} do
-      Ecto.Adapters.SQL.query!(
-        CouncilHubUi.Repo,
-        "CREATE TABLE IF NOT EXISTS mention_cursors (agent TEXT PRIMARY KEY, cursor_message_id TEXT NOT NULL, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)"
-      )
+      create_mention_cursors_table()
 
       room = create_room(%{id: "api-unseen"})
       seen = create_message(%{room_id: room.id, content: "seen", mentions: "claude"})

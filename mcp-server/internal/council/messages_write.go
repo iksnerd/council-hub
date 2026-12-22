@@ -300,20 +300,15 @@ func (s *Server) MoveMessages(ids []string, targetRoomID string) (int, error) {
 		return 0, fmt.Errorf("target room '%s' not found", targetRoomID)
 	}
 
-	placeholders := make([]string, len(ids))
-	args := make([]any, len(ids)+1)
-	args[0] = targetRoomID
-	for i, id := range ids {
-		placeholders[i] = "?"
-		args[i+1] = id
-	}
+	placeholders, idArgs := inClause(ids)
+	args := append([]any{targetRoomID}, idArgs...)
 
 	// Clear pinned on the move: a pin is scoped to its room, so carrying it over
 	// unconditionally could leave the target room with two pinned messages (its
 	// own existing pin plus this one) — violating the one-pin-per-room invariant
 	// every pin reader (GetPinnedMessage's LIMIT 1, GetPinnedExcerpts) assumes.
 	res, err := s.DB.Exec(
-		fmt.Sprintf(`UPDATE messages SET room_id = ?, pinned = 0 WHERE id IN (%s)`, strings.Join(placeholders, ",")),
+		fmt.Sprintf(`UPDATE messages SET room_id = ?, pinned = 0 WHERE id IN (%s)`, placeholders),
 		args...,
 	)
 	if err != nil {
@@ -341,16 +336,12 @@ func (s *Server) RetractMessages(ids []string, retractedBy string) (int64, error
 		return 0, nil
 	}
 
-	placeholders := make([]string, len(ids))
-	args := []any{retractedBy}
-	for i, id := range ids {
-		placeholders[i] = "?"
-		args = append(args, id)
-	}
+	placeholders, idArgs := inClause(ids)
+	args := append([]any{retractedBy}, idArgs...)
 
 	q := fmt.Sprintf(
 		`UPDATE messages SET retracted_at = CURRENT_TIMESTAMP, retracted_by = ? WHERE id IN (%s) AND retracted_at IS NULL`,
-		strings.Join(placeholders, ","),
+		placeholders,
 	)
 	res, err := s.DB.Exec(q, args...)
 	if err != nil {
@@ -370,16 +361,11 @@ func (s *Server) RestoreMessages(ids []string) (int64, error) {
 		return 0, nil
 	}
 
-	placeholders := make([]string, len(ids))
-	args := make([]any, len(ids))
-	for i, id := range ids {
-		placeholders[i] = "?"
-		args[i] = id
-	}
+	placeholders, args := inClause(ids)
 
 	q := fmt.Sprintf(
 		`UPDATE messages SET retracted_at = NULL, retracted_by = '' WHERE id IN (%s) AND retracted_at IS NOT NULL`,
-		strings.Join(placeholders, ","),
+		placeholders,
 	)
 	res, err := s.DB.Exec(q, args...)
 	if err != nil {
@@ -401,14 +387,9 @@ func (s *Server) PurgeMessages(ids []string) (int64, error) {
 		return 0, nil
 	}
 
-	placeholders := make([]string, len(ids))
-	args := make([]any, len(ids))
-	for i, id := range ids {
-		placeholders[i] = "?"
-		args[i] = id
-	}
+	placeholders, args := inClause(ids)
 
-	q := fmt.Sprintf(`DELETE FROM messages WHERE id IN (%s)`, strings.Join(placeholders, ","))
+	q := fmt.Sprintf(`DELETE FROM messages WHERE id IN (%s)`, placeholders)
 	res, err := s.DB.Exec(q, args...)
 	if err != nil {
 		return 0, err
@@ -416,9 +397,8 @@ func (s *Server) PurgeMessages(ids []string) (int64, error) {
 
 	// Cascade-clean any links that reference the purged messages (either endpoint),
 	// so the link graph never points at a missing message.
-	inList := strings.Join(placeholders, ",")
 	_, _ = s.DB.Exec(
-		fmt.Sprintf(`DELETE FROM message_links WHERE from_id IN (%s) OR to_id IN (%s)`, inList, inList),
+		fmt.Sprintf(`DELETE FROM message_links WHERE from_id IN (%s) OR to_id IN (%s)`, placeholders, placeholders),
 		append(append([]any{}, args...), args...)...,
 	)
 

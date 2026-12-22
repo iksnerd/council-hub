@@ -423,7 +423,7 @@ const (
 // clusterWideProp is the cluster_wide boolean; defaultText says what a call
 // without it does for this tool.
 func clusterWideProp(defaultText string) map[string]any {
-	return prop("boolean", "true fans out to all cluster nodes; false forces this node. Default: "+defaultText+".")
+	return prop("boolean", "Read all cluster nodes (council://guide). Default "+defaultText+".")
 }
 
 // arrayProp is a list of strings. A comma-separated string (the old spelling) and

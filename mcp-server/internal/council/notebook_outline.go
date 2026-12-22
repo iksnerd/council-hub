@@ -155,6 +155,9 @@ func (s *Server) SetTaskFields(entryID string, f TaskFields) error {
 	return err
 }
 
+// likeEscaper escapes LIKE wildcards for patterns matched with ESCAPE '\'.
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
 // OpenTasksForRoom lists open and doing tasks, in live notebooks, whose room
 // field is roomID or whose label mentions it. Used to remind the caller when a
 // room closes; nothing is closed automatically.
@@ -163,7 +166,7 @@ func (s *Server) OpenTasksForRoom(roomID string) ([]OutlineEntry, error) {
 	if roomID == "" {
 		return nil, nil
 	}
-	esc := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(strings.ToLower(roomID))
+	esc := likeEscaper.Replace(strings.ToLower(roomID))
 	rows, err := s.DB.Query(`
 		SELECT e.id, e.notebook_id, e.prose, COALESCE(e.status, 'open')
 		FROM notebook_entries e JOIN notebooks n ON n.id = e.notebook_id
@@ -420,7 +423,7 @@ func (s *Server) ResolveEntryID(idOrPrefix string) (string, error) {
 	if idOrPrefix == "" {
 		return "", fmt.Errorf("entry '%s' not found", idOrPrefix)
 	}
-	esc := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(idOrPrefix)
+	esc := likeEscaper.Replace(idOrPrefix)
 	rows, err := s.DB.Query(`SELECT id FROM notebook_entries WHERE id LIKE ? ESCAPE '\' ORDER BY id LIMIT 6`, esc+`%`)
 	if err != nil {
 		return "", err
@@ -810,14 +813,14 @@ func outlineFilterSQL(f OutlineFilter) (string, []any) {
 		clause.WriteString(` AND e.kind NOT IN ('task', 'room_ref')`)
 	}
 	if p := normalizeProject(f.Project); p != "" {
-		esc := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(strings.ToLower(p))
+		esc := likeEscaper.Replace(strings.ToLower(p))
 		clause.WriteString(` AND (e.kind NOT IN ('task', 'room_ref')` +
 			` OR (e.kind = 'room_ref' AND (rr.project = ? OR e.ref_id LIKE ? ESCAPE '\'))` +
 			` OR (e.kind = 'task' AND (LOWER(e.prose) LIKE ? ESCAPE '\' OR LOWER(e.prose) LIKE ? ESCAPE '\' OR LOWER(e.prose) LIKE ? ESCAPE '\')))`)
 		args = append(args, p, esc+`-%`, esc+`:%`, esc+`/%`, `[`+esc+`]%`)
 	}
 	if q := strings.TrimSpace(f.Search); q != "" {
-		like := `%` + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(strings.ToLower(q)) + `%`
+		like := `%` + likeEscaper.Replace(strings.ToLower(q)) + `%`
 		clause.WriteString(` AND (LOWER(e.prose) LIKE ? ESCAPE '\' OR LOWER(COALESCE(e.task_repo, '')) LIKE ? ESCAPE '\'` +
 			` OR LOWER(COALESCE(e.task_room, '')) LIKE ? ESCAPE '\' OR (e.kind = 'room_ref' AND (LOWER(e.ref_id) LIKE ? ESCAPE '\' OR LOWER(COALESCE(rr.description, '')) LIKE ? ESCAPE '\')))`)
 		args = append(args, like, like, like, like, like)
@@ -951,7 +954,7 @@ func (s *Server) resolveRefHead(e *OutlineEntry) {
 	if headID == e.RefID {
 		return // not revised, nothing to do
 	}
-	m, err := scanMessage(s.DB.QueryRow(fmt.Sprintf(`SELECT %s FROM messages WHERE id = ?`, messageColumns), headID))
+	m, err := s.GetMessageByID(headID)
 	if err != nil {
 		return
 	}
@@ -1004,7 +1007,7 @@ func (s *Server) resolveQueryRef(e *OutlineEntry) {
 // parseStoredTime parses a raw SQLite timestamp string in the formats the
 // driver itself accepts for DATETIME columns.
 func parseStoredTime(s string) time.Time {
-	for _, layout := range []string{"2006-01-02 15:04:05", time.RFC3339, "2006-01-02T15:04:05Z", "2006-01-02 15:04:05.999999999-07:00"} {
+	for _, layout := range []string{storedTimeLayout, time.RFC3339, "2006-01-02T15:04:05Z", "2006-01-02 15:04:05.999999999-07:00"} {
 		if t, err := time.Parse(layout, s); err == nil {
 			return t
 		}

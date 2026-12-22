@@ -27,6 +27,7 @@ defmodule CouncilHubUiWeb.CoreComponents do
 
   """
   use Phoenix.Component
+  use CouncilHubUiWeb, :verified_routes
 
   alias Phoenix.LiveView.JS
 
@@ -490,5 +491,45 @@ defmodule CouncilHubUiWeb.CoreComponents do
   """
   def translate_errors(errors, field) when is_list(errors) do
     for {^field, {msg, opts}} <- errors, do: translate_error({msg, opts})
+  end
+
+  @doc "The back link in the header of the secondary pages."
+  def dashboard_link(assigns) do
+    ~H"""
+    <.link
+      navigate={~p"/"}
+      class="text-[11px] font-mono text-[var(--ch-text-lo)] hover:text-[var(--ch-text-hi)] border border-[var(--ch-border)] rounded px-2 py-1"
+    >
+      ← dashboard
+    </.link>
+    """
+  end
+
+  @doc "Distribution and cookie badges for this node."
+  attr :distributed?, :boolean, required: true
+  attr :cookie_set?, :boolean, required: true
+  attr :undistributed_label, :string, required: true
+
+  def node_badges(assigns) do
+    ~H"""
+    <span class={[
+      "text-[10px] font-mono rounded px-2 py-1 border",
+      if(@distributed?,
+        do: "bg-emerald-500/10 text-emerald-300 border-emerald-500/20",
+        else: "bg-red-500/10 text-red-300 border-red-500/20"
+      )
+    ]}>
+      {if @distributed?, do: "distributed ✓", else: @undistributed_label}
+    </span>
+    <span class={[
+      "text-[10px] font-mono rounded px-2 py-1 border",
+      if(@cookie_set?,
+        do: "bg-emerald-500/10 text-emerald-300 border-emerald-500/20",
+        else: "bg-amber-500/10 text-amber-300 border-amber-500/20"
+      )
+    ]}>
+      {if @cookie_set?, do: "cookie set ✓", else: "no RELEASE_COOKIE"}
+    </span>
+    """
   end
 end

@@ -359,7 +359,7 @@ defmodule CouncilHubUi.Cluster do
     wanted =
       case Map.get(params, "tags") do
         csv when is_binary(csv) ->
-          csv |> String.split(",") |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
+          CouncilHubUi.Params.split_csv(csv)
 
         _ ->
           []

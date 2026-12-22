@@ -9,6 +9,9 @@ import (
 	"council-hub/internal/council"
 )
 
+// wireTimeLayout is how timestamps travel between cluster nodes (UTC, no zone).
+const wireTimeLayout = "2006-01-02T15:04:05"
+
 // ClusterSearchResult represents a message from a cluster-wide search.
 type ClusterSearchResult struct {
 	ID          string `json:"id"`
@@ -115,7 +118,7 @@ func formatClusterWarnings(b *strings.Builder, warnings []string) {
 }
 
 func parseClusterTime(ts string) time.Time {
-	t, _ := time.Parse("2006-01-02T15:04:05", ts)
+	t, _ := time.Parse(wireTimeLayout, ts)
 	return t
 }
 
@@ -164,7 +167,7 @@ func localSourceNode() string {
 func clusterMessageFromLocal(m council.Message) ClusterSearchResult {
 	retractedAt := ""
 	if m.RetractedAt.Valid {
-		retractedAt = m.RetractedAt.Time.Format("2006-01-02T15:04:05")
+		retractedAt = m.RetractedAt.Time.Format(wireTimeLayout)
 	}
 	return ClusterSearchResult{
 		ID:          m.ID,
@@ -175,7 +178,7 @@ func clusterMessageFromLocal(m council.Message) ClusterSearchResult {
 		IsSummary:   m.IsSummary,
 		ReplyTo:     m.ReplyTo,
 		Pinned:      m.Pinned,
-		Timestamp:   m.Timestamp.Format("2006-01-02T15:04:05"),
+		Timestamp:   m.Timestamp.Format(wireTimeLayout),
 		RetractedAt: retractedAt,
 		RetractedBy: m.RetractedBy,
 		SourceNode:  localSourceNode(),
@@ -185,7 +188,7 @@ func clusterMessageFromLocal(m council.Message) ClusterSearchResult {
 func clusterRoomFromLocal(r council.Room) ClusterRoomResult {
 	archivedAt := ""
 	if r.ArchivedAt != nil {
-		archivedAt = r.ArchivedAt.UTC().Format("2006-01-02T15:04:05")
+		archivedAt = r.ArchivedAt.UTC().Format(wireTimeLayout)
 	}
 	return ClusterRoomResult{
 		ArchivedAt:   archivedAt,
@@ -200,8 +203,8 @@ func clusterRoomFromLocal(r council.Room) ClusterRoomResult {
 		RelatedRooms: r.RelatedRooms,
 		Repo:         r.Repo,
 		WorkItems:    r.WorkItems,
-		CreatedAt:    r.CreatedAt.Format("2006-01-02T15:04:05"),
-		UpdatedAt:    r.UpdatedAt.Format("2006-01-02T15:04:05"),
+		CreatedAt:    r.CreatedAt.Format(wireTimeLayout),
+		UpdatedAt:    r.UpdatedAt.Format(wireTimeLayout),
 		SourceNode:   localSourceNode(),
 	}
 }
@@ -213,8 +216,8 @@ func clusterStatsFromLocal(s council.RoomStats) ClusterStatsResult {
 		MessageCount:    s.MessageCount,
 		Participants:    s.Participants,
 		TypeCounts:      s.TypeCounts,
-		FirstMessage:    s.FirstMessage.Format("2006-01-02T15:04:05"),
-		LastMessage:     s.LastMessage.Format("2006-01-02T15:04:05"),
+		FirstMessage:    s.FirstMessage.Format(wireTimeLayout),
+		LastMessage:     s.LastMessage.Format(wireTimeLayout),
 		LatestMessageID: s.LatestMessageID,
 		SourceNode:      localSourceNode(),
 	}

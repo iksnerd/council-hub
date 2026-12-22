@@ -52,6 +52,7 @@ defmodule CouncilHubUi.NodeIdentity do
   require Logger
 
   alias CouncilHubUiWeb.CouncilHelpers
+  import CouncilHubUiWeb.CouncilHelpers, only: [present?: 1]
 
   @doc "The host portion of this node's registered distribution name, or nil if not distributed."
   def registered_host do
@@ -193,7 +194,7 @@ defmodule CouncilHubUi.NodeIdentity do
   defp do_rebind(new_host) do
     old = Node.self()
     cookie = Node.get_cookie()
-    name = old |> to_string() |> String.split("@", parts: 2) |> hd()
+    name = old |> to_string() |> CouncilHelpers.short_node()
     new_node = :"#{name}@#{new_host}"
 
     Logger.warning("NodeIdentity: rebinding distribution #{old} -> #{new_node}")
@@ -257,10 +258,6 @@ defmodule CouncilHubUi.NodeIdentity do
     normalized = value |> String.trim() |> String.downcase()
     normalized in ["1", "true", "yes", "on"]
   end
-
-  defp present?(nil), do: false
-  defp present?(""), do: false
-  defp present?(_), do: true
 
   @probe_timeout 2_000
 
@@ -368,7 +365,8 @@ defmodule CouncilHubUi.NodeIdentity do
     %{host: host, port: nil, checkable?: false, reachable?: nil, warning: nil}
   end
 
-  defp loopback?(host) do
+  @doc "True for a host name or address that only reaches the machine itself."
+  def loopback?(host) do
     String.downcase(host) in ["127.0.0.1", "localhost", "::1", "[::1]"]
   end
 
