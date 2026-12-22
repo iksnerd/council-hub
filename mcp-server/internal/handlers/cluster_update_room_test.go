@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -41,12 +40,7 @@ func updatePeerPair(t *testing.T, oldPeer bool) (caller, owner *Registry, hits *
 			h(w, req)
 		})
 	}
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	u, _ := url.Parse(srv.URL)
-	caller.PhoenixURL = srv.URL
-	caller.HTTPClient = srv.Client()
-	caller.PeerMCPPort = u.Port()
+	wirePeer(t, caller, mux)
 	return caller, owner, hits
 }
 
@@ -108,10 +102,7 @@ func TestUpdateRoomOwnerFailureIsRelayedWithNode(t *testing.T) {
 	mux.HandleFunc(internalUpdatePath, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"ok":false,"result":"Error setting repo on 'far': boom"}`))
 	})
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	u, _ := url.Parse(srv.URL)
-	caller.PhoenixURL, caller.HTTPClient, caller.PeerMCPPort = srv.URL, srv.Client(), u.Port()
+	wirePeer(t, caller, mux)
 
 	res, _, _ := caller.handleUpdateRoom(context.Background(), nil, UpdateRoomInput{RoomID: "far", Repo: "x/y"})
 	text := resultText(res)

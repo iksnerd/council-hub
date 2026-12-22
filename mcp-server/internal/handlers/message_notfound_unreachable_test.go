@@ -2,9 +2,7 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -15,13 +13,7 @@ const unreachableText = "not on this node; 1 peer(s) unreachable, so it may live
 // A fan-out where a peer did not answer cannot prove an id is absent: the
 // not-found text must say the id may live on the peer.
 func TestGetMessagesClusterNotFoundNamesUnreachablePeers(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"results":  []map[string]any{},
-			"warnings": []string{"node@dead unreachable"},
-		})
-	}))
-	defer srv.Close()
+	srv := phoenixServing(t, []map[string]any{}, "node@dead unreachable")
 	reg := &Registry{HTTPClient: &http.Client{Timeout: 5 * time.Second}, PhoenixURL: srv.URL}
 
 	res, _, err := reg.handleGetMessagesCluster(GetMessagesInput{MessageIDs: "ghost-1", ClusterWide: "true"})
@@ -35,16 +27,10 @@ func TestGetMessagesClusterNotFoundNamesUnreachablePeers(t *testing.T) {
 }
 
 func TestGetMessagesClusterPartialNotFoundNamesUnreachablePeers(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"results": []map[string]any{
-				{"id": "msg-1", "room_id": "r", "author": "a", "content": "hi", "message_type": "message",
-					"timestamp": "2026-04-01T12:00:00", "source_node": "n@1"},
-			},
-			"warnings": []string{"node@dead unreachable"},
-		})
-	}))
-	defer srv.Close()
+	srv := phoenixServing(t, []map[string]any{
+		{"id": "msg-1", "room_id": "r", "author": "a", "content": "hi", "message_type": "message",
+			"timestamp": "2026-04-01T12:00:00", "source_node": "n@1"},
+	}, "node@dead unreachable")
 	reg := &Registry{HTTPClient: &http.Client{Timeout: 5 * time.Second}, PhoenixURL: srv.URL}
 
 	res, _, _ := reg.handleGetMessagesCluster(GetMessagesInput{MessageIDs: "msg-1,ghost-1", ClusterWide: "true"})
@@ -56,10 +42,7 @@ func TestGetMessagesClusterPartialNotFoundNamesUnreachablePeers(t *testing.T) {
 
 // All peers answered: an absent id keeps the plain text.
 func TestGetMessagesClusterNotFoundPlainWhenAllPeersAnswer(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{"results": []map[string]any{}, "warnings": []string{}})
-	}))
-	defer srv.Close()
+	srv := phoenixServing(t, []map[string]any{})
 	reg := &Registry{HTTPClient: &http.Client{Timeout: 5 * time.Second}, PhoenixURL: srv.URL}
 
 	res, _, _ := reg.handleGetMessagesCluster(GetMessagesInput{MessageIDs: "ghost-1", ClusterWide: "true"})

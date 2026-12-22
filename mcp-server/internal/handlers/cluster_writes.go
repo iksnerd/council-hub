@@ -140,44 +140,60 @@ func (r *Registry) peerMCPURL(node, path string) (string, error) {
 	return fmt.Sprintf("http://%s:%s%s", host, port, path), nil
 }
 
-// proxyPostToRoom forwards a post_to_room write to the node that owns the room.
-// Returns the new message ID and whether a requested pin landed there.
-func (r *Registry) proxyPostToRoom(owner string, in internalPostRequest) (postOutcome, error) {
-	url, err := r.peerMCPURL(owner, internalPostPath)
+// doPeer POSTs payload as JSON to an internal endpoint on the owner node,
+// authenticated by the cluster secret. The caller closes the response body.
+func (r *Registry) doPeer(owner, path string, payload any) (*http.Response, error) {
+	url, err := r.peerMCPURL(owner, path)
 	if err != nil {
-		return postOutcome{}, err
+		return nil, err
 	}
-
-	// Workspace is deliberately absent: a shared working tree is a fact about the
-	// *poster's* machine, so it is recorded on this node before the proxy and must
-	// not be replayed onto the owner's, where that path describes nothing. The
-	// derived posted_from label travels instead.
-	reqBody, err := json.Marshal(in)
+	reqBody, err := json.Marshal(payload)
 	if err != nil {
-		return postOutcome{}, err
+		return nil, err
 	}
-
 	httpReq, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(reqBody))
 	if err != nil {
-		return postOutcome{}, err
+		return nil, err
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set(clusterSecretHeader, r.ClusterSecret)
 
 	resp, err := r.HTTPClient.Do(httpReq)
 	if err != nil {
-		return postOutcome{}, fmt.Errorf("proxy to %s: %w", owner, err)
+		return nil, fmt.Errorf("proxy to %s: %w", owner, err)
+	}
+	return resp, nil
+}
+
+// decodeOwner decodes the owner's reply into out. It does not look at the
+// reply's error field, which each caller reports in its own way.
+func decodeOwner(resp *http.Response, owner string, out any) error {
+	if resp.StatusCode != http.StatusOK {
+		msg, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("owner node %s returned %d: %s", owner, resp.StatusCode, strings.TrimSpace(string(msg)))
+	}
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		return fmt.Errorf("decode owner response: %w", err)
+	}
+	return nil
+}
+
+// proxyPostToRoom forwards a post_to_room write to the node that owns the room.
+// Returns the new message ID and whether a requested pin landed there.
+func (r *Registry) proxyPostToRoom(owner string, in internalPostRequest) (postOutcome, error) {
+	// Workspace is deliberately absent: a shared working tree is a fact about the
+	// *poster's* machine, so it is recorded on this node before the proxy and must
+	// not be replayed onto the owner's, where that path describes nothing. The
+	// derived posted_from label travels instead.
+	resp, err := r.doPeer(owner, internalPostPath, in)
+	if err != nil {
+		return postOutcome{}, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	if resp.StatusCode != http.StatusOK {
-		msg, _ := io.ReadAll(resp.Body)
-		return postOutcome{}, fmt.Errorf("owner node %s returned %d: %s", owner, resp.StatusCode, strings.TrimSpace(string(msg)))
-	}
-
 	var out internalPostResponse
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return postOutcome{}, fmt.Errorf("decode owner response: %w", err)
+	if err := decodeOwner(resp, owner, &out); err != nil {
+		return postOutcome{}, err
 	}
 	if out.Error != "" {
 		return postOutcome{}, fmt.Errorf("owner node %s: %s", owner, out.Error)
@@ -257,37 +273,15 @@ func (r *Registry) remoteRoomNote(roomID, remedy string) string {
 // already proxies) while its status flip silently 404s, leaving the Knowledge
 // Linter flagging a room whose work is finished and recorded.
 func (r *Registry) proxyStatusUpdate(owner, roomID, status string) error {
-	url, err := r.peerMCPURL(owner, internalStatusPath)
+	resp, err := r.doPeer(owner, internalStatusPath, internalStatusRequest{RoomID: roomID, Status: status})
 	if err != nil {
 		return err
-	}
-
-	reqBody, err := json.Marshal(internalStatusRequest{RoomID: roomID, Status: status})
-	if err != nil {
-		return err
-	}
-
-	httpReq, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(reqBody))
-	if err != nil {
-		return err
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set(clusterSecretHeader, r.ClusterSecret)
-
-	resp, err := r.HTTPClient.Do(httpReq)
-	if err != nil {
-		return fmt.Errorf("proxy to %s: %w", owner, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	if resp.StatusCode != http.StatusOK {
-		msg, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("owner node %s returned %d: %s", owner, resp.StatusCode, strings.TrimSpace(string(msg)))
-	}
-
 	var out internalStatusResponse
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return fmt.Errorf("decode owner response: %w", err)
+	if err := decodeOwner(resp, owner, &out); err != nil {
+		return err
 	}
 	if out.Error != "" {
 		return fmt.Errorf("owner node %s: %s", owner, out.Error)
@@ -300,47 +294,31 @@ func (r *Registry) proxyStatusUpdate(owner, roomID, status string) error {
 // exactly like InternalPostHandler. Mounted at POST /api/internal/signal_status.
 func (r *Registry) InternalStatusHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		if req.Method != http.MethodPost {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-
-		if !r.clusterSecretOK(req) {
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return
-		}
-
 		var in internalStatusRequest
-		if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
-			http.Error(w, "bad request", http.StatusBadRequest)
+		if !r.decodeInternal(w, req, &in) {
 			return
-		}
-
-		writeJSON := func(v internalStatusResponse) {
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(v)
 		}
 
 		if in.RoomID == "" || in.Status == "" {
-			writeJSON(internalStatusResponse{Error: "room_id and status are required"})
+			writeJSON(w, internalStatusResponse{Error: "room_id and status are required"})
 			return
 		}
 		// Re-validate here rather than trusting the calling node: this endpoint is
 		// reachable by any peer holding the cluster secret, not only by our own
 		// signal_status handler.
 		if !validRoomStatuses[in.Status] {
-			writeJSON(internalStatusResponse{Error: fmt.Sprintf("invalid status '%s'", in.Status)})
+			writeJSON(w, internalStatusResponse{Error: fmt.Sprintf("invalid status '%s'", in.Status)})
 			return
 		}
 
 		if err := r.Server.UpdateStatus(in.RoomID, in.Status); err != nil {
 			r.Server.Logger.Error("Cross-node status change failed", "room_id", in.RoomID, "error", err)
-			writeJSON(internalStatusResponse{Error: err.Error()})
+			writeJSON(w, internalStatusResponse{Error: err.Error()})
 			return
 		}
 
 		r.Server.Logger.Info("Cross-node status change applied", "room_id", in.RoomID, "status", in.Status)
-		writeJSON(internalStatusResponse{RoomID: in.RoomID, Status: in.Status})
+		writeJSON(w, internalStatusResponse{RoomID: in.RoomID, Status: in.Status})
 	}
 }
 
@@ -349,53 +327,62 @@ func (r *Registry) InternalStatusHandler() http.HandlerFunc {
 // secret. Mounted at POST /api/internal/post_to_room.
 func (r *Registry) InternalPostHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		if req.Method != http.MethodPost {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-
-		// Cross-node writes require a shared secret. Reject if unset or mismatched.
-		// Constant-time compare avoids leaking the secret via response timing.
-		if !r.clusterSecretOK(req) {
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return
-		}
-
 		var in internalPostRequest
-		if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
-			http.Error(w, "bad request", http.StatusBadRequest)
+		if !r.decodeInternal(w, req, &in) {
 			return
-		}
-
-		writeJSON := func(v internalPostResponse) {
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(v)
 		}
 
 		if in.RoomID == "" || in.Author == "" || in.Message == "" {
-			writeJSON(internalPostResponse{Error: "room_id, author, and message are required"})
+			writeJSON(w, internalPostResponse{Error: "room_id, author, and message are required"})
 			return
 		}
 
 		// The room must exist locally on this (owner) node.
 		if _, err := r.Server.GetRoom(in.RoomID); err != nil {
-			writeJSON(internalPostResponse{Error: fmt.Sprintf("room '%s' not found on owner node", in.RoomID)})
+			writeJSON(w, internalPostResponse{Error: fmt.Sprintf("room '%s' not found on owner node", in.RoomID)})
 			return
 		}
 
 		out, err := r.applyPost(in)
 		if err != nil {
 			r.Server.Logger.Error("Cross-node write failed", "room_id", in.RoomID, "error", err)
-			writeJSON(internalPostResponse{Error: err.Error()})
+			writeJSON(w, internalPostResponse{Error: err.Error()})
 			return
 		}
 
 		r.Server.Logger.Info("Cross-node write applied", "room_id", in.RoomID, "author", in.Author, "msg_id", out.MessageID, "pinned", out.Pinned)
-		writeJSON(internalPostResponse{
+		writeJSON(w, internalPostResponse{
 			MessageID: out.MessageID, RoomID: in.RoomID, Pinned: out.Pinned, ReplacedPin: out.ReplacedPin,
 			PinRefused: out.PinRefused, Duplicate: out.Duplicate, Reopened: out.Reopened, WasResolved: out.WasResolved, Notes: out.Notes,
 		})
 	}
+}
+
+// decodeInternal is the preamble of every /api/internal/* endpoint: POST only,
+// the cluster secret, then a JSON body into in. Returns false after writing the
+// error response when the request is rejected.
+func (r *Registry) decodeInternal(w http.ResponseWriter, req *http.Request, in any) bool {
+	if req.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return false
+	}
+	// Cross-node writes require a shared secret. Reject if unset or mismatched.
+	if !r.clusterSecretOK(req) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return false
+	}
+	if err := json.NewDecoder(req.Body).Decode(in); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
+// writeJSON writes v as a 200 JSON reply. An encode error means the client has
+// gone and the header is already sent, so there is nobody left to tell.
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(v)
 }
 
 // requireLocalhostPost gates the /api/ui/* endpoints: POST only, loopback only
@@ -439,13 +426,8 @@ func (r *Registry) UIPostHandler() http.HandlerFunc {
 			return
 		}
 
-		writeJSON := func(v internalPostResponse) {
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(v)
-		}
-
 		if in.RoomID == "" || in.Author == "" || in.Message == "" {
-			writeJSON(internalPostResponse{Error: "room_id, author, and message are required"})
+			writeJSON(w, internalPostResponse{Error: "room_id, author, and message are required"})
 			return
 		}
 
@@ -457,12 +439,12 @@ func (r *Registry) UIPostHandler() http.HandlerFunc {
 		msgID, err := r.Server.PostMessageWithRefs(in.RoomID, in.Author, in.Message, msgType, in.ReplyTo, in.Mentions, in.Supersedes)
 		if err != nil {
 			r.Server.Logger.Error("UI post failed", "room_id", in.RoomID, "error", err)
-			writeJSON(internalPostResponse{Error: err.Error()})
+			writeJSON(w, internalPostResponse{Error: err.Error()})
 			return
 		}
 
 		r.Server.Logger.Info("UI post applied", "room_id", in.RoomID, "author", in.Author, "msg_id", msgID)
-		writeJSON(internalPostResponse{MessageID: msgID, RoomID: in.RoomID})
+		writeJSON(w, internalPostResponse{MessageID: msgID, RoomID: in.RoomID})
 	}
 }
 
@@ -497,13 +479,8 @@ func (r *Registry) UINotebookEntryHandler() http.HandlerFunc {
 			return
 		}
 
-		writeJSON := func(v uiNotebookEntryResponse) {
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(v)
-		}
-
 		if in.NotebookID == "" {
-			writeJSON(uiNotebookEntryResponse{Error: "notebook_id is required"})
+			writeJSON(w, uiNotebookEntryResponse{Error: "notebook_id is required"})
 			return
 		}
 
@@ -517,16 +494,16 @@ func (r *Registry) UINotebookEntryHandler() http.HandlerFunc {
 			// A duplicate ref is a benign no-op: return the pre-existing entry, not an error.
 			var dup *council.ErrAlreadyReferenced
 			if errors.As(err, &dup) {
-				writeJSON(uiNotebookEntryResponse{EntryID: dup.EntryID, NotebookID: in.NotebookID})
+				writeJSON(w, uiNotebookEntryResponse{EntryID: dup.EntryID, NotebookID: in.NotebookID})
 				return
 			}
 			r.Server.Logger.Error("UI notebook entry failed", "notebook_id", in.NotebookID, "error", err)
-			writeJSON(uiNotebookEntryResponse{Error: err.Error()})
+			writeJSON(w, uiNotebookEntryResponse{Error: err.Error()})
 			return
 		}
 
 		r.Server.Logger.Info("UI notebook entry added", "notebook_id", in.NotebookID, "entry_id", entryID, "kind", kind)
-		writeJSON(uiNotebookEntryResponse{EntryID: entryID, NotebookID: in.NotebookID})
+		writeJSON(w, uiNotebookEntryResponse{EntryID: entryID, NotebookID: in.NotebookID})
 	}
 }
 
@@ -558,13 +535,8 @@ func (r *Registry) UIBackfillEmbeddingsHandler() http.HandlerFunc {
 			return
 		}
 
-		writeJSON := func(v uiBackfillEmbeddingsResponse) {
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(v)
-		}
-
 		if r.Server.Embedder == nil {
-			writeJSON(uiBackfillEmbeddingsResponse{Error: "semantic search is not enabled (COUNCIL_OLLAMA_URL not set)"})
+			writeJSON(w, uiBackfillEmbeddingsResponse{Error: "semantic search is not enabled (COUNCIL_OLLAMA_URL not set)"})
 			return
 		}
 
@@ -577,7 +549,7 @@ func (r *Registry) UIBackfillEmbeddingsHandler() http.HandlerFunc {
 		started := r.Server.TriggerEmbedJob(context.Background(), in.Full)
 
 		r.Server.Logger.Info("UI embedding regeneration triggered", "full", in.Full, "started", started)
-		writeJSON(uiBackfillEmbeddingsResponse{
+		writeJSON(w, uiBackfillEmbeddingsResponse{
 			Started: started, Full: in.Full,
 			MsgTotal: msgTotal, MsgIndexed: msgIndexed,
 			RoomTotal: roomTotal, RoomIndexed: roomIndexed,

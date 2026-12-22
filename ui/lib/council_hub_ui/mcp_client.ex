@@ -14,19 +14,12 @@ defmodule CouncilHubUi.McpClient do
 
   @doc "Post a message to a room via the UI REST endpoint (bypasses MCP session handshake)."
   def post_to_room(room_id, author, message, message_type) do
-    body =
-      Jason.encode!(%{
-        room_id: room_id,
-        author: author,
-        message: message,
-        message_type: message_type
-      })
-
-    base = mcp_url() |> String.replace(~r{/mcp$}, "")
-    url = String.to_charlist(base <> "/api/ui/post")
-    headers = [{~c"Content-Type", ~c"application/json"}]
-
-    :httpc.request(:post, {url, headers, ~c"application/json", body}, [{:timeout, 8000}], [])
+    post_ui("post", %{
+      room_id: room_id,
+      author: author,
+      message: message,
+      message_type: message_type
+    })
     |> handle_ui_post_response()
   rescue
     e ->
@@ -40,19 +33,12 @@ defmodule CouncilHubUi.McpClient do
   prose: for a markdown section (kind is inferred server-side).
   """
   def add_notebook_entry(notebook_id, attrs) do
-    body =
-      Jason.encode!(%{
-        notebook_id: notebook_id,
-        ref_id: Map.get(attrs, :ref_id, ""),
-        prose: Map.get(attrs, :prose, ""),
-        after_entry_id: Map.get(attrs, :after_entry_id, "")
-      })
-
-    base = mcp_url() |> String.replace(~r{/mcp$}, "")
-    url = String.to_charlist(base <> "/api/ui/notebook_entry")
-    headers = [{~c"Content-Type", ~c"application/json"}]
-
-    :httpc.request(:post, {url, headers, ~c"application/json", body}, [{:timeout, 8000}], [])
+    post_ui("notebook_entry", %{
+      notebook_id: notebook_id,
+      ref_id: Map.get(attrs, :ref_id, ""),
+      prose: Map.get(attrs, :prose, ""),
+      after_entry_id: Map.get(attrs, :after_entry_id, "")
+    })
     |> handle_ui_post_response()
   rescue
     e ->
@@ -107,13 +93,7 @@ defmodule CouncilHubUi.McpClient do
   trigger) is already in flight — or {:error, reason}.
   """
   def backfill_embeddings(full \\ false) do
-    body = Jason.encode!(%{full: full})
-
-    base = mcp_url() |> String.replace(~r{/mcp$}, "")
-    url = String.to_charlist(base <> "/api/ui/backfill_embeddings")
-    headers = [{~c"Content-Type", ~c"application/json"}]
-
-    :httpc.request(:post, {url, headers, ~c"application/json", body}, [{:timeout, 8000}], [])
+    post_ui("backfill_embeddings", %{full: full})
     |> handle_backfill_response()
   rescue
     e ->
@@ -144,8 +124,7 @@ defmodule CouncilHubUi.McpClient do
   def tailscale_logout, do: tailscale_request(:post, Jason.encode!(%{action: "logout"}))
 
   defp tailscale_request(method, body) do
-    base = mcp_url() |> String.replace(~r{/mcp$}, "")
-    url = String.to_charlist(base <> "/api/ui/tailscale")
+    url = ui_url("tailscale")
 
     request =
       case method do
@@ -176,6 +155,19 @@ defmodule CouncilHubUi.McpClient do
   end
 
   # --- Private ---
+
+  defp ui_url(endpoint) do
+    base = mcp_url() |> String.replace(~r{/mcp$}, "")
+    String.to_charlist(base <> "/api/ui/" <> endpoint)
+  end
+
+  defp post_ui(endpoint, payload) do
+    body = Jason.encode!(payload)
+    headers = [{~c"Content-Type", ~c"application/json"}]
+    request = {ui_url(endpoint), headers, ~c"application/json", body}
+
+    :httpc.request(:post, request, [{:timeout, 8000}], [])
+  end
 
   defp handle_ui_post_response({:ok, {{_http, status, _}, _headers, body}})
        when status in 200..299 do
@@ -227,7 +219,7 @@ defmodule CouncilHubUi.McpClient do
     {:error, reason}
   end
 
-  defp call_tool(name, arguments) do
+  defp request_tool(name, arguments) do
     body =
       Jason.encode!(%{
         jsonrpc: "2.0",
@@ -244,6 +236,10 @@ defmodule CouncilHubUi.McpClient do
     ]
 
     :httpc.request(:post, {url, headers, ~c"application/json", body}, [{:timeout, 8000}], [])
+  end
+
+  defp call_tool(name, arguments) do
+    request_tool(name, arguments)
     |> handle_response()
   rescue
     e ->
@@ -267,22 +263,7 @@ defmodule CouncilHubUi.McpClient do
   end
 
   defp call_tool_data(name, arguments) do
-    body =
-      Jason.encode!(%{
-        jsonrpc: "2.0",
-        id: System.unique_integer([:positive]),
-        method: "tools/call",
-        params: %{name: name, arguments: arguments}
-      })
-
-    url = String.to_charlist(mcp_url())
-
-    headers = [
-      {~c"Content-Type", ~c"application/json"},
-      {~c"Accept", ~c"application/json, text/event-stream"}
-    ]
-
-    :httpc.request(:post, {url, headers, ~c"application/json", body}, [{:timeout, 8000}], [])
+    request_tool(name, arguments)
     |> handle_data_response(name)
   rescue
     e ->

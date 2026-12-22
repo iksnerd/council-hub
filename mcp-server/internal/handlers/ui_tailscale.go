@@ -76,7 +76,6 @@ func (r *Registry) UITailscaleHandler(m *tailnet.Manager) http.HandlerFunc {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(m.Status())
+		writeJSON(w, m.Status())
 	}
 }

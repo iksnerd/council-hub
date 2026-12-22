@@ -12,29 +12,19 @@ import (
 )
 
 func TestHandleSearchMessagesCluster(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
-			"results": []map[string]any{
-				{
-					"id":           "abc12345",
-					"room_id":      "test-room",
-					"author":       "Claude",
-					"content":      "Hello cluster",
-					"message_type": "message",
-					"timestamp":    "2026-04-01T12:00:00",
-					"source_node":  "council_hub@10.0.0.5",
-				},
-			},
-			"warnings": []string{},
-		})
-	}))
-	defer server.Close()
+	server := phoenixServing(t, []map[string]any{
+		{
+			"id":           "abc12345",
+			"room_id":      "test-room",
+			"author":       "Claude",
+			"content":      "Hello cluster",
+			"message_type": "message",
+			"timestamp":    "2026-04-01T12:00:00",
+			"source_node":  "council_hub@10.0.0.5",
+		},
+	})
 
-	reg := &Registry{
-		HTTPClient: &http.Client{Timeout: 5 * time.Second},
-		PhoenixURL: server.URL,
-	}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 
 	args := SearchMessagesInput{
 		Query:       "hello",
@@ -60,29 +50,19 @@ func TestHandleSearchMessagesCluster(t *testing.T) {
 
 func TestHandleSearchMessagesClusterFullContent(t *testing.T) {
 	longContent := strings.Repeat("word ", 100) // 500 chars
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
-			"results": []map[string]any{
-				{
-					"id":           "full-content-id",
-					"room_id":      "test-room",
-					"author":       "Claude",
-					"content":      longContent,
-					"message_type": "message",
-					"timestamp":    "2026-04-01T12:00:00",
-					"source_node":  "node@host",
-				},
-			},
-			"warnings": []string{},
-		})
-	}))
-	defer server.Close()
+	server := phoenixServing(t, []map[string]any{
+		{
+			"id":           "full-content-id",
+			"room_id":      "test-room",
+			"author":       "Claude",
+			"content":      longContent,
+			"message_type": "message",
+			"timestamp":    "2026-04-01T12:00:00",
+			"source_node":  "node@host",
+		},
+	})
 
-	reg := &Registry{
-		HTTPClient: &http.Client{Timeout: 5 * time.Second},
-		PhoenixURL: server.URL,
-	}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 
 	// 1. Test without full_content (should truncate)
 	resultTruncated, _, _ := reg.handleSearchMessagesCluster(SearchMessagesInput{
@@ -140,29 +120,19 @@ func TestHandleSearchMessagesBranching(t *testing.T) {
 }
 
 func TestHandleSearchMessagesClusterSummaryOnly(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
-			"results": []map[string]any{
-				{
-					"id":           "abc12345-1234-5678-9012-123456789abc",
-					"room_id":      "test-room",
-					"author":       "Claude",
-					"content":      "A short message for summary",
-					"message_type": "thought",
-					"timestamp":    "2026-04-01T12:00:00",
-					"source_node":  "council_hub@10.0.0.5",
-				},
-			},
-			"warnings": []string{},
-		})
-	}))
-	defer server.Close()
+	server := phoenixServing(t, []map[string]any{
+		{
+			"id":           "abc12345-1234-5678-9012-123456789abc",
+			"room_id":      "test-room",
+			"author":       "Claude",
+			"content":      "A short message for summary",
+			"message_type": "thought",
+			"timestamp":    "2026-04-01T12:00:00",
+			"source_node":  "council_hub@10.0.0.5",
+		},
+	})
 
-	reg := &Registry{
-		HTTPClient: &http.Client{Timeout: 5 * time.Second},
-		PhoenixURL: server.URL,
-	}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 
 	args := SearchMessagesInput{
 		Query:       "test",
@@ -187,29 +157,19 @@ func TestHandleSearchMessagesClusterSummaryOnly(t *testing.T) {
 
 func TestHandleSearchMessagesClusterSummaryExcerptTruncation(t *testing.T) {
 	longContent := strings.Repeat("word ", 50) // 250 chars
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
-			"results": []map[string]any{
-				{
-					"id":           "trunc-msg-id-1234-5678-9012-123456789abc",
-					"room_id":      "test-room",
-					"author":       "Claude",
-					"content":      longContent,
-					"message_type": "message",
-					"timestamp":    "2026-04-01T12:00:00",
-					"source_node":  "node@host",
-				},
-			},
-			"warnings": []string{},
-		})
-	}))
-	defer server.Close()
+	server := phoenixServing(t, []map[string]any{
+		{
+			"id":           "trunc-msg-id-1234-5678-9012-123456789abc",
+			"room_id":      "test-room",
+			"author":       "Claude",
+			"content":      longContent,
+			"message_type": "message",
+			"timestamp":    "2026-04-01T12:00:00",
+			"source_node":  "node@host",
+		},
+	})
 
-	reg := &Registry{
-		HTTPClient: &http.Client{Timeout: 5 * time.Second},
-		PhoenixURL: server.URL,
-	}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 
 	result, _, _ := reg.handleSearchMessagesCluster(SearchMessagesInput{
 		Query:       "word",
@@ -224,19 +184,9 @@ func TestHandleSearchMessagesClusterSummaryExcerptTruncation(t *testing.T) {
 }
 
 func TestHandleSearchMessagesClusterEmpty(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
-			"results":  []map[string]any{},
-			"warnings": []string{"node@dead unreachable"},
-		})
-	}))
-	defer server.Close()
+	server := phoenixServing(t, []map[string]any{}, "node@dead unreachable")
 
-	reg := &Registry{
-		HTTPClient: &http.Client{Timeout: 5 * time.Second},
-		PhoenixURL: server.URL,
-	}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 
 	result, _, err := reg.handleSearchMessagesCluster(SearchMessagesInput{Query: "test"})
 	if err != nil {
@@ -253,29 +203,19 @@ func TestHandleSearchMessagesClusterEmpty(t *testing.T) {
 }
 
 func TestHandleGetMessagesCluster(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
-			"results": []map[string]any{
-				{
-					"id":           "msg-123",
-					"room_id":      "test-room",
-					"author":       "Claude",
-					"content":      "Test get_messages cluster",
-					"message_type": "message",
-					"timestamp":    "2026-04-01T12:00:00",
-					"source_node":  "node@10.0.0.1",
-				},
-			},
-			"warnings": []string{},
-		})
-	}))
-	defer server.Close()
+	server := phoenixServing(t, []map[string]any{
+		{
+			"id":           "msg-123",
+			"room_id":      "test-room",
+			"author":       "Claude",
+			"content":      "Test get_messages cluster",
+			"message_type": "message",
+			"timestamp":    "2026-04-01T12:00:00",
+			"source_node":  "node@10.0.0.1",
+		},
+	})
 
-	reg := &Registry{
-		HTTPClient: &http.Client{Timeout: 5 * time.Second},
-		PhoenixURL: server.URL,
-	}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 
 	result, _, err := reg.handleGetMessagesCluster(GetMessagesInput{MessageIDs: "msg-123", ClusterWide: "true"})
 	if err != nil {
@@ -295,19 +235,9 @@ func TestHandleGetMessagesCluster(t *testing.T) {
 }
 
 func TestHandleGetMessagesClusterEmpty(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
-			"results":  []map[string]any{},
-			"warnings": []string{},
-		})
-	}))
-	defer server.Close()
+	server := phoenixServing(t, []map[string]any{})
 
-	reg := &Registry{
-		HTTPClient: &http.Client{Timeout: 5 * time.Second},
-		PhoenixURL: server.URL,
-	}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 
 	result, _, err := reg.handleGetMessagesCluster(GetMessagesInput{MessageIDs: "nonexistent", ClusterWide: "true"})
 	if err != nil {
@@ -333,10 +263,7 @@ func TestHandleGetMessagesClusterForwardsAfterID(t *testing.T) {
 	}))
 	defer server.Close()
 
-	reg := &Registry{
-		HTTPClient: &http.Client{Timeout: 5 * time.Second},
-		PhoenixURL: server.URL,
-	}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 
 	_, _, err := reg.handleGetMessagesCluster(GetMessagesInput{RoomID: "r1", AfterID: "msg-cursor", ClusterWide: "true"})
 	if err != nil {
@@ -350,19 +277,9 @@ func TestHandleGetMessagesClusterForwardsAfterID(t *testing.T) {
 
 // Z3: empty cluster search must explain that message bodies are node-local.
 func TestHandleSearchMessagesClusterEmptyNodeLocalNote(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
-			"results":  []map[string]any{},
-			"warnings": []string{"node@dead unreachable"},
-		})
-	}))
-	defer server.Close()
+	server := phoenixServing(t, []map[string]any{}, "node@dead unreachable")
 
-	reg := &Registry{
-		HTTPClient: &http.Client{Timeout: 5 * time.Second},
-		PhoenixURL: server.URL,
-	}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 
 	result, _, err := reg.handleSearchMessagesCluster(SearchMessagesInput{Query: "nope", ClusterWide: "true"})
 	if err != nil {
@@ -379,18 +296,11 @@ func TestHandleSearchMessagesClusterEmptyNodeLocalNote(t *testing.T) {
 }
 
 func TestHandleGetMessagesClusterNamesMissingIDs(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
-			"results": []map[string]any{
-				{"id": "msg-123-full", "room_id": "r", "author": "a", "content": "hi", "message_type": "message",
-					"timestamp": "2026-04-01T12:00:00", "source_node": "n@1"},
-			},
-			"warnings": []string{},
-		})
-	}))
-	defer server.Close()
-	reg := &Registry{HTTPClient: &http.Client{Timeout: 5 * time.Second}, PhoenixURL: server.URL}
+	server := phoenixServing(t, []map[string]any{
+		{"id": "msg-123-full", "room_id": "r", "author": "a", "content": "hi", "message_type": "message",
+			"timestamp": "2026-04-01T12:00:00", "source_node": "n@1"},
+	})
+	reg := clusterRegistry(server.URL, 5*time.Second)
 
 	// msg-123 is a prefix of a returned id, so it counts as found.
 	result, _, _ := reg.handleGetMessagesCluster(GetMessagesInput{MessageIDs: "msg-123, ghost-1,ghost-2", ClusterWide: "true"})
@@ -403,10 +313,7 @@ func TestHandleGetMessagesClusterNamesMissingIDs(t *testing.T) {
 	}
 
 	// Nothing found at all keeps the cluster phrase and still names the ids.
-	empty := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(map[string]any{"results": []map[string]any{}, "warnings": []string{}})
-	}))
-	defer empty.Close()
+	empty := phoenixServing(t, []map[string]any{})
 	reg.PhoenixURL = empty.URL
 	result, _, _ = reg.handleGetMessagesCluster(GetMessagesInput{MessageIDs: "ghost-1", ClusterWide: "true"})
 	text = resultText(result)
@@ -456,17 +363,11 @@ func TestClusterSearchListsPeerRowsAfterLocalLabelledAsKeywordMatch(t *testing.T
 	mustCreateRoom(t, reg.Server, "rank-room")
 	mustPost(t, reg.Server, "rank-room", "alice", "zebrafish local hit")
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(map[string]any{
-			"results": []map[string]any{{
-				"id": "zzzzzzzz", "room_id": "peer-room", "author": "bob",
-				"content": "zebrafish peer hit", "message_type": "message",
-				"timestamp": "2026-04-01T12:00:00", "source_node": "council_hub@10.0.0.9",
-			}},
-			"warnings": []string{},
-		})
-	}))
-	defer srv.Close()
+	srv := phoenixServing(t, []map[string]any{{
+		"id": "zzzzzzzz", "room_id": "peer-room", "author": "bob",
+		"content": "zebrafish peer hit", "message_type": "message",
+		"timestamp": "2026-04-01T12:00:00", "source_node": "council_hub@10.0.0.9",
+	}})
 	reg.HTTPClient = &http.Client{Timeout: 5 * time.Second}
 	reg.PhoenixURL = srv.URL
 
@@ -495,18 +396,15 @@ func TestClusterSearchSaysHowManyPeerRowsTheLimitDropped(t *testing.T) {
 	mustPost(t, reg.Server, "cut-room", "alice", "quokka local one")
 	mustPost(t, reg.Server, "cut-room", "alice", "quokka local two")
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		rows := []map[string]any{}
-		for _, id := range []string{"p1", "p2", "p3"} {
-			rows = append(rows, map[string]any{
-				"id": id, "room_id": "peer-room", "author": "bob",
-				"content": "quokka peer " + id, "message_type": "message",
-				"timestamp": "2026-04-01T12:00:00", "source_node": "council_hub@10.0.0.9",
-			})
-		}
-		json.NewEncoder(w).Encode(map[string]any{"results": rows, "warnings": []string{}})
-	}))
-	defer srv.Close()
+	rows := []map[string]any{}
+	for _, id := range []string{"p1", "p2", "p3"} {
+		rows = append(rows, map[string]any{
+			"id": id, "room_id": "peer-room", "author": "bob",
+			"content": "quokka peer " + id, "message_type": "message",
+			"timestamp": "2026-04-01T12:00:00", "source_node": "council_hub@10.0.0.9",
+		})
+	}
+	srv := phoenixServing(t, rows)
 	reg.HTTPClient = &http.Client{Timeout: 5 * time.Second}
 	reg.PhoenixURL = srv.URL
 

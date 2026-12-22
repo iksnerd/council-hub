@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -32,13 +31,7 @@ func offlineOwnerCaller(t *testing.T, owner string) (caller *Registry, proxied *
 		proxied.Add(1)
 		http.Error(w, "unreachable", http.StatusBadGateway)
 	})
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-
-	u, _ := url.Parse(srv.URL)
-	caller.PhoenixURL = srv.URL
-	caller.HTTPClient = srv.Client()
-	caller.PeerMCPPort = u.Port()
+	wirePeer(t, caller, mux)
 	return caller, proxied
 }
 

@@ -33,7 +33,7 @@ func nodesServer(t *testing.T, status int, nodes int) *httptest.Server {
 // A failed node-count lookup is not "no peers": the note must say it is unknown.
 func TestLocalOnlyNoteSaysUnknownWhenProbeFails(t *testing.T) {
 	srv := nodesServer(t, http.StatusInternalServerError, 0)
-	reg := &Registry{HTTPClient: &http.Client{Timeout: 2 * time.Second}, PhoenixURL: srv.URL}
+	reg := missingRegistry(srv)
 	if got := reg.localOnlyNote(); !strings.Contains(got, unknownClusterNote) {
 		t.Errorf("localOnlyNote = %q, want it to contain %q", got, unknownClusterNote)
 	}
@@ -50,7 +50,7 @@ func TestLocalOnlyNoteSilentForKnownSingleNode(t *testing.T) {
 	}
 	t.Setenv("COUNCIL_UI", "off")
 	srv := nodesServer(t, http.StatusInternalServerError, 0)
-	reg = &Registry{HTTPClient: &http.Client{Timeout: 2 * time.Second}, PhoenixURL: srv.URL}
+	reg = missingRegistry(srv)
 	if got := reg.localOnlyNote(); got != "" {
 		t.Errorf("COUNCIL_UI=off: note = %q, want empty", got)
 	}
@@ -71,7 +71,7 @@ func TestUnknownNodeCountRecoversQuickly(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"nodes": []string{"a", "b"}})
 	}))
 	defer srv.Close()
-	reg := &Registry{HTTPClient: &http.Client{Timeout: 2 * time.Second}, PhoenixURL: srv.URL}
+	reg := missingRegistry(srv)
 	if reg.peersConnected() {
 		t.Fatal("first probe fails; no peers expected")
 	}
@@ -84,7 +84,7 @@ func TestUnknownNodeCountRecoversQuickly(t *testing.T) {
 
 func TestRouteClusterReadUnknownStateAppendsNote(t *testing.T) {
 	srv := nodesServer(t, http.StatusInternalServerError, 0)
-	reg := &Registry{HTTPClient: &http.Client{Timeout: 2 * time.Second}, PhoenixURL: srv.URL}
+	reg := missingRegistry(srv)
 	clusterCalled := false
 	ok, res, _, err := reg.routeClusterRead("", true,
 		func() (*mcp.CallToolResult, ToolOutput, error) { clusterCalled = true; return textResult("wide") },
@@ -105,7 +105,7 @@ func TestRouteClusterReadUnknownStateAppendsNote(t *testing.T) {
 // failure; only a returned error triggers the local fallback.
 func TestRouteClusterReadFallsBackOnErrorNotOnText(t *testing.T) {
 	srv := nodesServer(t, http.StatusOK, 2)
-	reg := &Registry{HTTPClient: &http.Client{Timeout: 2 * time.Second}, PhoenixURL: srv.URL}
+	reg := missingRegistry(srv)
 	localCalled := false
 	local := func() (*mcp.CallToolResult, ToolOutput, error) { localCalled = true; return textResult("local") }
 
@@ -156,7 +156,7 @@ func TestListRoomsClusterPushesExcludeStatusToPeers(t *testing.T) {
 		}, "warnings": []string{}})
 	}))
 	defer srv.Close()
-	reg := &Registry{HTTPClient: &http.Client{Timeout: 2 * time.Second}, PhoenixURL: srv.URL}
+	reg := missingRegistry(srv)
 	_, out, err := reg.handleListRoomsCluster(ListRoomsInput{Limit: "10"})
 	if err != nil {
 		t.Fatal(err)
@@ -186,7 +186,7 @@ func TestListRoomsClusterWarnsWhenWindowExceedsPeerClamp(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"results": []map[string]any{}, "warnings": []string{}})
 	}))
 	defer srv.Close()
-	reg := &Registry{HTTPClient: &http.Client{Timeout: 2 * time.Second}, PhoenixURL: srv.URL}
+	reg := missingRegistry(srv)
 	res, out, err := reg.handleListRoomsCluster(ListRoomsInput{Limit: "100", Offset: "50", Status: "all"})
 	if err != nil {
 		t.Fatal(err)
@@ -202,12 +202,9 @@ func TestListRoomsClusterWarnsWhenWindowExceedsPeerClamp(t *testing.T) {
 
 func roomPeerServer(t *testing.T, count int, updated string) *httptest.Server {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{"results": []map[string]any{
-			{"id": "shared", "description": "peer copy", "status": "active", "updated_at": updated, "source_node": "peer@1", "message_count": count},
-		}, "warnings": []string{}})
-	}))
-	t.Cleanup(srv.Close)
+	srv := phoenixServing(t, []map[string]any{
+		{"id": "shared", "description": "peer copy", "status": "active", "updated_at": updated, "source_node": "peer@1", "message_count": count},
+	})
 	return srv
 }
 
@@ -215,7 +212,8 @@ func roomPeerServer(t *testing.T, count int, updated string) *httptest.Server {
 // stub was touched more recently.
 func TestReadRoomClusterPrefersCopyWithMoreMessages(t *testing.T) {
 	srv := roomPeerServer(t, 5, "2026-01-01T00:00:00")
-	reg := &Registry{Server: setupTestServer(t), HTTPClient: &http.Client{Timeout: 2 * time.Second}, PhoenixURL: srv.URL}
+	reg := missingRegistry(srv)
+	reg.Server = setupTestServer(t)
 	if err := reg.Server.CreateRoom("shared", "local stub", "", "", "", "", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +228,8 @@ func TestReadRoomClusterPrefersCopyWithMoreMessages(t *testing.T) {
 
 func TestReadRoomClusterTieGoesToLatestUpdate(t *testing.T) {
 	srv := roomPeerServer(t, 0, "2999-01-01T00:00:00")
-	reg := &Registry{Server: setupTestServer(t), HTTPClient: &http.Client{Timeout: 2 * time.Second}, PhoenixURL: srv.URL}
+	reg := missingRegistry(srv)
+	reg.Server = setupTestServer(t)
 	if err := reg.Server.CreateRoom("shared", "local stub", "", "", "", "", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +243,8 @@ func TestReadRoomClusterTieGoesToLatestUpdate(t *testing.T) {
 // better copy, and stays local when it does not.
 func TestReadRoomDefaultChecksPeersOnLocalHit(t *testing.T) {
 	peer := roomPeerServer(t, 5, "2026-01-01T00:00:00")
-	reg := &Registry{Server: setupTestServer(t), HTTPClient: &http.Client{Timeout: 2 * time.Second}, PhoenixURL: peer.URL}
+	reg := missingRegistry(peer)
+	reg.Server = setupTestServer(t)
 	reg.nodeN, reg.nodeAt = 2, time.Now()
 	if err := reg.Server.CreateRoom("shared", "local stub", "", "", "", "", ""); err != nil {
 		t.Fatal(err)
@@ -270,13 +270,11 @@ func TestReadRoomDefaultChecksPeersOnLocalHit(t *testing.T) {
 
 // get_digest: the same rule picks between a local and a peer row.
 func TestDigestClusterPeerRowWithMoreMessagesReplacesLocalStub(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{"results": []map[string]any{
-			{"room_id": "shared", "new_message_count": 9, "latest_message_excerpt": "peer excerpt", "latest_message_id": "0001", "source_node": "peer@1"},
-		}, "warnings": []string{}})
-	}))
-	defer srv.Close()
-	reg := &Registry{Server: setupTestServer(t), HTTPClient: &http.Client{Timeout: 2 * time.Second}, PhoenixURL: srv.URL}
+	srv := phoenixServing(t, []map[string]any{
+		{"room_id": "shared", "new_message_count": 9, "latest_message_excerpt": "peer excerpt", "latest_message_id": "0001", "source_node": "peer@1"},
+	})
+	reg := missingRegistry(srv)
+	reg.Server = setupTestServer(t)
 	if err := reg.Server.CreateRoom("shared", "stub", "", "", "", "", ""); err != nil {
 		t.Fatal(err)
 	}

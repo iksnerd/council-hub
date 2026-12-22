@@ -48,10 +48,9 @@ defmodule CouncilHubUi.CouncilRooms do
     # caller that hides resolved rooms still gets `limit` live ones. Only the
     # listing takes it (not `list_room_refs/1`, which counts the excluded rooms).
     base =
-      case Map.get(params, "exclude_status") do
-        s when s in [nil, ""] -> base
-        s -> from([room: r] in base, where: r.status != ^s)
-      end
+      filter_param(base, Map.get(params, "exclude_status"), fn query, s ->
+        from([room: r] in query, where: r.status != ^s)
+      end)
 
     limit = Params.clamp_int(Map.get(params, "limit"), 50, max: 100)
     offset = Params.clamp_int(Map.get(params, "offset"), 0, min: 0)
@@ -134,54 +133,36 @@ defmodule CouncilHubUi.CouncilRooms do
     base = from(r in Room, as: :room)
 
     base =
-      case Map.get(params, "project") do
-        nil -> base
-        "" -> base
-        p -> from([room: r] in base, where: r.project == ^p)
-      end
+      filter_param(base, Map.get(params, "project"), fn query, p ->
+        from([room: r] in query, where: r.project == ^p)
+      end)
 
     base =
-      case Map.get(params, "project_not_in") do
-        nil ->
-          base
+      filter_param(base, Map.get(params, "project_not_in"), fn query, value ->
+        projects =
+          value
+          |> String.split(",", trim: true)
+          |> Enum.map(&String.trim/1)
+          |> Enum.reject(&(&1 == ""))
 
-        "" ->
-          base
-
-        value ->
-          projects =
-            value
-            |> String.split(",", trim: true)
-            |> Enum.map(&String.trim/1)
-            |> Enum.reject(&(&1 == ""))
-
-          if projects == [] do
-            base
-          else
-            from([room: r] in base, where: r.project not in ^projects)
-          end
-      end
+        if projects == [] do
+          query
+        else
+          from([room: r] in query, where: r.project not in ^projects)
+        end
+      end)
 
     base =
-      case Map.get(params, "tag") do
-        nil ->
-          base
-
-        "" ->
-          base
-
-        t ->
-          from([room: r] in base,
-            where: like(fragment("',' || ? || ','", r.tags), ^"%,#{t},%")
-          )
-      end
+      filter_param(base, Map.get(params, "tag"), fn query, t ->
+        from([room: r] in query,
+          where: like(fragment("',' || ? || ','", r.tags), ^"%,#{t},%")
+        )
+      end)
 
     base =
-      case Map.get(params, "status") do
-        nil -> base
-        "" -> base
-        s -> from([room: r] in base, where: r.status == ^s)
-      end
+      filter_param(base, Map.get(params, "status"), fn query, s ->
+        from([room: r] in query, where: r.status == ^s)
+      end)
 
     base =
       case Map.get(params, "archived") do
@@ -191,43 +172,26 @@ defmodule CouncilHubUi.CouncilRooms do
       end
 
     base =
-      case Map.get(params, "related_to") do
-        nil ->
-          base
+      filter_param(base, Map.get(params, "related_to"), fn query, room_id ->
+        from([room: r] in query,
+          where: like(fragment("',' || ? || ','", r.related_rooms), ^"%,#{room_id},%")
+        )
+      end)
 
-        "" ->
-          base
+    filter_param(base, Map.get(params, "search"), fn query, s ->
+      words = String.split(s, ~r/\s+/, trim: true)
 
-        room_id ->
-          from([room: r] in base,
-            where: like(fragment("',' || ? || ','", r.related_rooms), ^"%,#{room_id},%")
-          )
-      end
+      Enum.reduce(words, query, fn word, q ->
+        pattern = "%#{word}%"
 
-    base =
-      case Map.get(params, "search") do
-        nil ->
-          base
-
-        "" ->
-          base
-
-        s ->
-          words = String.split(s, ~r/\s+/, trim: true)
-
-          Enum.reduce(words, base, fn word, q ->
-            pattern = "%#{word}%"
-
-            from([room: r] in q,
-              where:
-                like(r.id, ^pattern) or
-                  like(r.description, ^pattern) or
-                  like(r.tags, ^pattern)
-            )
-          end)
-      end
-
-    base
+        from([room: r] in q,
+          where:
+            like(r.id, ^pattern) or
+              like(r.description, ^pattern) or
+              like(r.tags, ^pattern)
+        )
+      end)
+    end)
   end
 
   @doc """

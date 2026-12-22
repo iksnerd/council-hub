@@ -1,51 +1,38 @@
 package handlers
 
 import (
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 )
 
 func TestHandleReadNotebookCluster(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
-			// Deliberately out of chronological order — the handler must
-			// re-sort by UUIDv7 ID before rendering.
-			"results": []map[string]any{
-				{
-					"id":           "019eb700-0000-7000-8000-000000000002",
-					"room_id":      "nb-remote",
-					"author":       "gemini",
-					"content":      "remote action {sha:abc1234}",
-					"message_type": "action",
-					"timestamp":    "2026-06-10T09:30:00",
-					"source_node":  "council_hub@10.0.0.5",
-					"repo":         "alice/widgets",
-				},
-				{
-					"id":           "019eb700-0000-7000-8000-000000000001",
-					"room_id":      "nb-local",
-					"author":       "claude",
-					"content":      "local decision",
-					"message_type": "decision",
-					"timestamp":    "2026-06-09T11:00:00",
-					"source_node":  "council_hub@10.0.0.4",
-					"repo":         "",
-				},
-			},
-			"warnings": []string{"bob@10.0.0.6: timeout"},
-		})
-	}))
-	defer server.Close()
+	// Deliberately out of chronological order — the handler must
+	// re-sort by UUIDv7 ID before rendering.
+	server := phoenixServing(t, []map[string]any{
+		{
+			"id":           "019eb700-0000-7000-8000-000000000002",
+			"room_id":      "nb-remote",
+			"author":       "gemini",
+			"content":      "remote action {sha:abc1234}",
+			"message_type": "action",
+			"timestamp":    "2026-06-10T09:30:00",
+			"source_node":  "council_hub@10.0.0.5",
+			"repo":         "alice/widgets",
+		},
+		{
+			"id":           "019eb700-0000-7000-8000-000000000001",
+			"room_id":      "nb-local",
+			"author":       "claude",
+			"content":      "local decision",
+			"message_type": "decision",
+			"timestamp":    "2026-06-09T11:00:00",
+			"source_node":  "council_hub@10.0.0.4",
+			"repo":         "",
+		},
+	}, "bob@10.0.0.6: timeout")
 
-	reg := &Registry{
-		HTTPClient: &http.Client{Timeout: 5 * time.Second},
-		PhoenixURL: server.URL,
-	}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 
 	result, _, err := reg.handleReadNotebookCluster(ReadNotebookInput{Project: "nb-proj", ClusterWide: "true"})
 	if err != nil {
@@ -82,19 +69,9 @@ func TestHandleReadNotebookCluster(t *testing.T) {
 }
 
 func TestHandleReadNotebookClusterEmpty(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
-			"results":  []map[string]any{},
-			"warnings": []string{},
-		})
-	}))
-	defer server.Close()
+	server := phoenixServing(t, []map[string]any{})
 
-	reg := &Registry{
-		HTTPClient: &http.Client{Timeout: 5 * time.Second},
-		PhoenixURL: server.URL,
-	}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 
 	result, _, err := reg.handleReadNotebookCluster(ReadNotebookInput{Project: "nb-proj"})
 	if err != nil {

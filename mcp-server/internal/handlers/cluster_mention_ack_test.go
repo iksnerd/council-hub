@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -54,13 +53,7 @@ func mentionPeerPair(t *testing.T) (caller, peer *Registry) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"results": results, "warnings": []string{}})
 	})
 	mux.HandleFunc(internalAckMentionsPath, peer.InternalAckMentionsHandler())
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-
-	u, _ := url.Parse(srv.URL)
-	caller.PhoenixURL = srv.URL
-	caller.HTTPClient = srv.Client()
-	caller.PeerMCPPort = u.Port()
+	wirePeer(t, caller, mux)
 	return caller, peer
 }
 
@@ -186,12 +179,7 @@ func oldMentionPeer(t *testing.T, caller *Registry) (acks *atomic.Int32) {
 		acks.Add(1)
 		http.NotFound(w, nil)
 	})
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	u, _ := url.Parse(srv.URL)
-	caller.PhoenixURL = srv.URL
-	caller.HTTPClient = srv.Client()
-	caller.PeerMCPPort = u.Port()
+	wirePeer(t, caller, mux)
 	return acks
 }
 
@@ -240,12 +228,7 @@ func TestClusterAckPeerWithoutAckRouteIsReportedNotFatal(t *testing.T) {
 		acks.Add(1)
 		http.NotFound(w, nil)
 	})
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	u, _ := url.Parse(srv.URL)
-	caller.PhoenixURL = srv.URL
-	caller.HTTPClient = srv.Client()
-	caller.PeerMCPPort = u.Port()
+	wirePeer(t, caller, mux)
 
 	text := clusterAck(t, caller, 100)
 

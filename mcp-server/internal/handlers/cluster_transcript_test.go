@@ -34,7 +34,7 @@ func TestHandleReadTranscriptClusterAfterID(t *testing.T) {
 	}, nil, nil)
 	defer server.Close()
 
-	reg := &Registry{HTTPClient: &http.Client{Timeout: 5 * time.Second}, PhoenixURL: server.URL}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 	result, _, err := reg.handleReadTranscriptCluster(ReadTranscriptInput{AfterID: "msg-1"}, "tr-room")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -56,7 +56,7 @@ func TestHandleReadTranscriptClusterChangelogMode(t *testing.T) {
 	}, nil, nil)
 	defer server.Close()
 
-	reg := &Registry{HTTPClient: &http.Client{Timeout: 5 * time.Second}, PhoenixURL: server.URL}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 	result, _, err := reg.handleReadTranscriptCluster(ReadTranscriptInput{Mode: "changelog"}, "tr-room")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -78,7 +78,7 @@ func TestHandleReadTranscriptClusterSummaryMode(t *testing.T) {
 	}, nil, nil)
 	defer server.Close()
 
-	reg := &Registry{HTTPClient: &http.Client{Timeout: 5 * time.Second}, PhoenixURL: server.URL}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 	result, _, err := reg.handleReadTranscriptCluster(ReadTranscriptInput{Mode: "summary"}, "tr-room")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -103,7 +103,7 @@ func TestHandleReadTranscriptClusterLastN(t *testing.T) {
 	}, nil, nil)
 	defer server.Close()
 
-	reg := &Registry{HTTPClient: &http.Client{Timeout: 5 * time.Second}, PhoenixURL: server.URL}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 	result, _, err := reg.handleReadTranscriptCluster(ReadTranscriptInput{LastN: "2"}, "tr-room")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -128,7 +128,7 @@ func TestHandleReadTranscriptClusterAfterIDWithPinned(t *testing.T) {
 	}, pinned, nil)
 	defer server.Close()
 
-	reg := &Registry{HTTPClient: &http.Client{Timeout: 5 * time.Second}, PhoenixURL: server.URL}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 	result, _, err := reg.handleReadTranscriptCluster(ReadTranscriptInput{AfterID: "msg-1"}, "tr-room")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -148,7 +148,7 @@ func TestHandleReadTranscriptClusterWarnings(t *testing.T) {
 	}, nil, []string{"node@dead unreachable"})
 	defer server.Close()
 
-	reg := &Registry{HTTPClient: &http.Client{Timeout: 5 * time.Second}, PhoenixURL: server.URL}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 	result, _, err := reg.handleReadTranscriptCluster(ReadTranscriptInput{}, "tr-room")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -160,49 +160,39 @@ func TestHandleReadTranscriptClusterWarnings(t *testing.T) {
 }
 
 func TestHandleReadTranscriptCluster(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
-			"results": map[string]any{
-				"room": map[string]any{
-					"id":          "transcript-room",
-					"description": "Topic details",
-					"status":      "active",
-					"project":     "proj",
-				},
-				"messages": []map[string]any{
-					{
-						"id":           "msg-1",
-						"author":       "Claude",
-						"content":      "First message",
-						"message_type": "message",
-						"timestamp":    "2026-04-01T12:00:00",
-					},
-					{
-						"id":           "msg-2",
-						"author":       "Gemini",
-						"content":      "Second message",
-						"message_type": "decision",
-						"timestamp":    "2026-04-01T12:05:00",
-					},
-				},
-				"pinned": map[string]any{
-					"id":           "msg-2",
-					"author":       "Gemini",
-					"content":      "Second message",
-					"message_type": "decision",
-					"timestamp":    "2026-04-01T12:05:00",
-				},
+	server := phoenixServing(t, map[string]any{
+		"room": map[string]any{
+			"id":          "transcript-room",
+			"description": "Topic details",
+			"status":      "active",
+			"project":     "proj",
+		},
+		"messages": []map[string]any{
+			{
+				"id":           "msg-1",
+				"author":       "Claude",
+				"content":      "First message",
+				"message_type": "message",
+				"timestamp":    "2026-04-01T12:00:00",
 			},
-			"warnings": []string{},
-		})
-	}))
-	defer server.Close()
+			{
+				"id":           "msg-2",
+				"author":       "Gemini",
+				"content":      "Second message",
+				"message_type": "decision",
+				"timestamp":    "2026-04-01T12:05:00",
+			},
+		},
+		"pinned": map[string]any{
+			"id":           "msg-2",
+			"author":       "Gemini",
+			"content":      "Second message",
+			"message_type": "decision",
+			"timestamp":    "2026-04-01T12:05:00",
+		},
+	})
 
-	reg := &Registry{
-		HTTPClient: &http.Client{Timeout: 5 * time.Second},
-		PhoenixURL: server.URL,
-	}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 
 	result, _, err := reg.handleReadTranscriptCluster(ReadTranscriptInput{RoomID: "transcript-room", ClusterWide: "true"}, "transcript-room")
 	if err != nil {
@@ -219,19 +209,9 @@ func TestHandleReadTranscriptCluster(t *testing.T) {
 }
 
 func TestHandleReadTranscriptClusterNotFound(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
-			"results":  nil,
-			"warnings": []string{},
-		})
-	}))
-	defer server.Close()
+	server := phoenixServing(t, nil)
 
-	reg := &Registry{
-		HTTPClient: &http.Client{Timeout: 5 * time.Second},
-		PhoenixURL: server.URL,
-	}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 
 	result, _, err := reg.handleReadTranscriptCluster(ReadTranscriptInput{RoomID: "nonexistent"}, "nonexistent")
 	if err != nil {

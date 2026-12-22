@@ -23,11 +23,9 @@ defmodule CouncilHubUi.CouncilDigest do
     base_rooms = from(r in Room, as: :room)
 
     base_rooms =
-      case project do
-        nil -> base_rooms
-        "" -> base_rooms
-        p -> from([room: r] in base_rooms, where: r.project == ^p)
-      end
+      filter_param(base_rooms, project, fn query, p ->
+        from([room: r] in query, where: r.project == ^p)
+      end)
 
     room_ids = Repo.all(from [room: r] in base_rooms, select: r.id)
 

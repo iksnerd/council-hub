@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"testing"
 )
@@ -26,13 +25,7 @@ func peerPair(t *testing.T, oldPeer bool) (caller, owner *Registry) {
 	if !oldPeer {
 		mux.HandleFunc(internalPinPath, owner.InternalPinHandler())
 	}
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-
-	u, _ := url.Parse(srv.URL)
-	caller.PhoenixURL = srv.URL
-	caller.HTTPClient = srv.Client()
-	caller.PeerMCPPort = u.Port()
+	wirePeer(t, caller, mux)
 	return caller, owner
 }
 
@@ -124,12 +117,7 @@ func TestPinMessageOldPeerRawDatabaseErrorIsReadable(t *testing.T) {
 	mux.HandleFunc(internalPinPath, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"error":"sql: no rows in result set"}`))
 	})
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	u, _ := url.Parse(srv.URL)
-	caller.PhoenixURL = srv.URL
-	caller.HTTPClient = srv.Client()
-	caller.PeerMCPPort = u.Port()
+	wirePeer(t, caller, mux)
 
 	res, _, _ := caller.handlePinMessage(context.Background(), nil, PinMessageInput{RoomID: "far", MessageID: "deadbeef"})
 	text := resultText(res)
@@ -152,12 +140,7 @@ func TestPinMessageOtherPeerErrorsKeepTheirText(t *testing.T) {
 	mux.HandleFunc(internalPinPath, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"error":"disk is full"}`))
 	})
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	u, _ := url.Parse(srv.URL)
-	caller.PhoenixURL = srv.URL
-	caller.HTTPClient = srv.Client()
-	caller.PeerMCPPort = u.Port()
+	wirePeer(t, caller, mux)
 
 	res, _, _ := caller.handlePinMessage(context.Background(), nil, PinMessageInput{RoomID: "far", MessageID: "deadbeef"})
 	if text := resultText(res); !strings.Contains(text, "disk is full") {
