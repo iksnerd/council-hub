@@ -27,7 +27,7 @@ func missingServer(t *testing.T, nodes int, missing []string) *httptest.Server {
 }
 
 func missingRegistry(srv *httptest.Server) *Registry {
-	return &Registry{HTTPClient: &http.Client{Timeout: 2 * time.Second}, PhoenixURL: srv.URL}
+	return clusterRegistry(srv.URL, 2*time.Second)
 }
 
 const gonePeer = "council_hub@10.0.0.9"

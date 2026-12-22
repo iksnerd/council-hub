@@ -1,12 +1,8 @@
 package handlers
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
-	"strings"
 )
 
 // internalAckMentionsPath is the owner-side receiver of a mention ack. The node
@@ -29,37 +25,18 @@ type internalAckMentionsResponse struct {
 // proxyAckMentions sends ids to the node they came from, which records the
 // receipts and advances its own cursor.
 func (r *Registry) proxyAckMentions(owner, author string, ids []string) error {
-	url, err := r.peerMCPURL(owner, internalAckMentionsPath)
+	resp, err := r.doPeer(owner, internalAckMentionsPath, internalAckMentionsRequest{Author: author, IDs: ids})
 	if err != nil {
 		return err
-	}
-	reqBody, err := json.Marshal(internalAckMentionsRequest{Author: author, IDs: ids})
-	if err != nil {
-		return err
-	}
-	httpReq, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(reqBody))
-	if err != nil {
-		return err
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set(clusterSecretHeader, r.ClusterSecret)
-
-	resp, err := r.HTTPClient.Do(httpReq)
-	if err != nil {
-		return fmt.Errorf("proxy to %s: %w", owner, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
 		return errPeerLacksEndpoint
 	}
-	if resp.StatusCode != http.StatusOK {
-		msg, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("owner node %s returned %d: %s", owner, resp.StatusCode, strings.TrimSpace(string(msg)))
-	}
 	var out internalAckMentionsResponse
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return fmt.Errorf("decode owner response: %w", err)
+	if err := decodeOwner(resp, owner, &out); err != nil {
+		return err
 	}
 	if out.Error != "" {
 		return fmt.Errorf("owner node %s: %s", owner, out.Error)
@@ -72,17 +49,8 @@ func (r *Registry) proxyAckMentions(owner, author string, ids []string) error {
 // secret. Mounted at POST /api/internal/ack_mentions.
 func (r *Registry) InternalAckMentionsHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		if req.Method != http.MethodPost {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		if !r.clusterSecretOK(req) {
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return
-		}
 		var in internalAckMentionsRequest
-		if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
-			http.Error(w, "bad request", http.StatusBadRequest)
+		if !r.decodeInternal(w, req, &in) {
 			return
 		}
 		out := internalAckMentionsResponse{}
@@ -91,7 +59,6 @@ func (r *Registry) InternalAckMentionsHandler() http.HandlerFunc {
 		} else if err := r.Server.AckMentions(in.Author, in.IDs); err != nil {
 			out.Error = err.Error()
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(out)
+		writeJSON(w, out)
 	}
 }

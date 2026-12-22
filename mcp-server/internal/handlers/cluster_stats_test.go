@@ -1,38 +1,25 @@
 package handlers
 
 import (
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 )
 
 func TestHandleRoomStatsCluster(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
-			"results": map[string]any{
-				"room_id":           "stats-room",
-				"status":            "active",
-				"message_count":     42,
-				"participants":      map[string]int{"Claude": 30, "Gemini": 12},
-				"type_counts":       map[string]int{"message": 35, "decision": 7},
-				"first_message":     "2026-03-01T10:00:00",
-				"last_message":      "2026-04-01T12:00:00",
-				"latest_message_id": "abc12345",
-				"source_node":       "council_hub@10.0.0.5",
-			},
-			"warnings": []string{},
-		})
-	}))
-	defer server.Close()
+	server := phoenixServing(t, map[string]any{
+		"room_id":           "stats-room",
+		"status":            "active",
+		"message_count":     42,
+		"participants":      map[string]int{"Claude": 30, "Gemini": 12},
+		"type_counts":       map[string]int{"message": 35, "decision": 7},
+		"first_message":     "2026-03-01T10:00:00",
+		"last_message":      "2026-04-01T12:00:00",
+		"latest_message_id": "abc12345",
+		"source_node":       "council_hub@10.0.0.5",
+	})
 
-	reg := &Registry{
-		HTTPClient: &http.Client{Timeout: 5 * time.Second},
-		PhoenixURL: server.URL,
-	}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 
 	result, _, err := reg.handleRoomStatsCluster(RoomStatsInput{RoomID: "stats-room"})
 	if err != nil {
@@ -49,19 +36,9 @@ func TestHandleRoomStatsCluster(t *testing.T) {
 }
 
 func TestHandleRoomStatsClusterNotFound(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
-			"results":  nil,
-			"warnings": []string{},
-		})
-	}))
-	defer server.Close()
+	server := phoenixServing(t, nil)
 
-	reg := &Registry{
-		HTTPClient: &http.Client{Timeout: 5 * time.Second},
-		PhoenixURL: server.URL,
-	}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 
 	result, _, err := reg.handleRoomStatsCluster(RoomStatsInput{RoomID: "nonexistent"})
 	if err != nil {
@@ -103,29 +80,19 @@ func TestHandleRoomStatsBranching(t *testing.T) {
 }
 
 func TestHandleRoomStatsClusterFullFields(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
-			"results": map[string]any{
-				"room_id":           "full-stats",
-				"status":            "resolved",
-				"message_count":     100,
-				"participants":      map[string]int{"Alice": 60, "Bob": 40},
-				"type_counts":       map[string]int{"message": 70, "decision": 20, "action": 10},
-				"first_message":     "2026-01-01T10:00:00",
-				"last_message":      "2026-04-01T15:30:00",
-				"latest_message_id": "deadbeef",
-				"source_node":       "council_hub@10.0.0.5",
-			},
-			"warnings": []string{},
-		})
-	}))
-	defer server.Close()
+	server := phoenixServing(t, map[string]any{
+		"room_id":           "full-stats",
+		"status":            "resolved",
+		"message_count":     100,
+		"participants":      map[string]int{"Alice": 60, "Bob": 40},
+		"type_counts":       map[string]int{"message": 70, "decision": 20, "action": 10},
+		"first_message":     "2026-01-01T10:00:00",
+		"last_message":      "2026-04-01T15:30:00",
+		"latest_message_id": "deadbeef",
+		"source_node":       "council_hub@10.0.0.5",
+	})
 
-	reg := &Registry{
-		HTTPClient: &http.Client{Timeout: 5 * time.Second},
-		PhoenixURL: server.URL,
-	}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 
 	result, _, err := reg.handleRoomStatsCluster(RoomStatsInput{RoomID: "full-stats"})
 	if err != nil {

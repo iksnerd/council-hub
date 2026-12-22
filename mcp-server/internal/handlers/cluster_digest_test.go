@@ -1,36 +1,23 @@
 package handlers
 
 import (
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 )
 
 func TestHandleGetDigestCluster(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
-			"results": []map[string]any{
-				{
-					"room_id":                "digest-room",
-					"new_message_count":      5,
-					"latest_message_excerpt": "A new important update",
-					"posted_from":            []string{"tree-a", "tree-b"},
-					"source_node":            "node@10.0.0.1",
-				},
-			},
-			"warnings": []string{},
-		})
-	}))
-	defer server.Close()
+	server := phoenixServing(t, []map[string]any{
+		{
+			"room_id":                "digest-room",
+			"new_message_count":      5,
+			"latest_message_excerpt": "A new important update",
+			"posted_from":            []string{"tree-a", "tree-b"},
+			"source_node":            "node@10.0.0.1",
+		},
+	})
 
-	reg := &Registry{
-		HTTPClient: &http.Client{Timeout: 5 * time.Second},
-		PhoenixURL: server.URL,
-	}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 
 	result, _, err := reg.handleGetDigestCluster(DigestInput{Project: "proj", Since: "2026-04-01T12:00:00", ClusterWide: "true"})
 	if err != nil {
@@ -50,19 +37,9 @@ func TestHandleGetDigestCluster(t *testing.T) {
 }
 
 func TestHandleGetDigestClusterEmpty(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
-			"results":  []map[string]any{},
-			"warnings": []string{},
-		})
-	}))
-	defer server.Close()
+	server := phoenixServing(t, []map[string]any{})
 
-	reg := &Registry{
-		HTTPClient: &http.Client{Timeout: 5 * time.Second},
-		PhoenixURL: server.URL,
-	}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 
 	result, _, err := reg.handleGetDigestCluster(DigestInput{Since: "2026-04-01T12:00:00", ClusterWide: "true"})
 	if err != nil {

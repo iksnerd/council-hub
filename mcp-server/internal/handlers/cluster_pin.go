@@ -1,12 +1,9 @@
 package handlers
 
 import (
-	"bytes"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 
@@ -44,37 +41,18 @@ var errPeerLacksEndpoint = errors.New("peer runs an older version without this e
 
 // proxyPinMessage forwards a pin_message toggle to the node that owns the room.
 func (r *Registry) proxyPinMessage(owner, roomID, messageID, force, author string) (internalPinResponse, error) {
-	url, err := r.peerMCPURL(owner, internalPinPath)
+	resp, err := r.doPeer(owner, internalPinPath, internalPinRequest{RoomID: roomID, MessageID: messageID, Force: force, Author: author})
 	if err != nil {
 		return internalPinResponse{}, err
-	}
-	reqBody, err := json.Marshal(internalPinRequest{RoomID: roomID, MessageID: messageID, Force: force, Author: author})
-	if err != nil {
-		return internalPinResponse{}, err
-	}
-	httpReq, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(reqBody))
-	if err != nil {
-		return internalPinResponse{}, err
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set(clusterSecretHeader, r.ClusterSecret)
-
-	resp, err := r.HTTPClient.Do(httpReq)
-	if err != nil {
-		return internalPinResponse{}, fmt.Errorf("proxy to %s: %w", owner, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
 		return internalPinResponse{}, errPeerLacksEndpoint
 	}
-	if resp.StatusCode != http.StatusOK {
-		msg, _ := io.ReadAll(resp.Body)
-		return internalPinResponse{}, fmt.Errorf("owner node %s returned %d: %s", owner, resp.StatusCode, strings.TrimSpace(string(msg)))
-	}
 	var out internalPinResponse
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return internalPinResponse{}, fmt.Errorf("decode owner response: %w", err)
+	if err := decodeOwner(resp, owner, &out); err != nil {
+		return internalPinResponse{}, err
 	}
 	if strings.Contains(out.Error, sql.ErrNoRows.Error()) {
 		// A peer on the previous release returns the raw lookup error.
@@ -91,51 +69,38 @@ func (r *Registry) proxyPinMessage(owner, roomID, messageID, force, author strin
 // POST /api/internal/pin_message.
 func (r *Registry) InternalPinHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		if req.Method != http.MethodPost {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		if !r.clusterSecretOK(req) {
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return
-		}
 		var in internalPinRequest
-		if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
-			http.Error(w, "bad request", http.StatusBadRequest)
+		if !r.decodeInternal(w, req, &in) {
 			return
-		}
-		writeJSON := func(v internalPinResponse) {
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(v)
 		}
 		if in.RoomID == "" || in.MessageID == "" {
-			writeJSON(internalPinResponse{Error: "room_id and message_id are required"})
+			writeJSON(w, internalPinResponse{Error: "room_id and message_id are required"})
 			return
 		}
 		if _, err := r.Server.GetRoom(in.RoomID); err != nil {
-			writeJSON(internalPinResponse{Error: fmt.Sprintf("room '%s' not found on owner node", in.RoomID)})
+			writeJSON(w, internalPinResponse{Error: fmt.Sprintf("room '%s' not found on owner node", in.RoomID)})
 			return
 		}
 		id := in.MessageID
 		if resolved, rerr := r.resolveRef(id, in.RoomID); rerr != nil {
 			var amb *council.ErrAmbiguousMessageID
 			if errors.As(rerr, &amb) {
-				writeJSON(internalPinResponse{Error: rerr.Error()})
+				writeJSON(w, internalPinResponse{Error: rerr.Error()})
 				return
 			}
 		} else {
 			id = resolved
 		}
 		if kept := r.pinGuard(in.RoomID, id, in.Force, in.Author); kept != nil {
-			writeJSON(internalPinResponse{RoomID: in.RoomID, MessageID: id, Refusal: pinRefusalText(kept, in.RoomID, id)})
+			writeJSON(w, internalPinResponse{RoomID: in.RoomID, MessageID: id, Refusal: pinRefusalText(kept, in.RoomID, id)})
 			return
 		}
 		pinned, replaced, err := r.Server.PinMessageReplacing(in.RoomID, id)
 		if err != nil {
-			writeJSON(internalPinResponse{Error: err.Error()})
+			writeJSON(w, internalPinResponse{Error: err.Error()})
 			return
 		}
 		r.Server.Logger.Info("Cross-node pin applied", "room_id", in.RoomID, "msg_id", id, "pinned", pinned)
-		writeJSON(internalPinResponse{RoomID: in.RoomID, MessageID: id, Pinned: pinned, ReplacedPin: replaced})
+		writeJSON(w, internalPinResponse{RoomID: in.RoomID, MessageID: id, Pinned: pinned, ReplacedPin: replaced})
 	}
 }

@@ -36,10 +36,7 @@ func TestClusterCallSuccess(t *testing.T) {
 	}))
 	defer server.Close()
 
-	reg := &Registry{
-		HTTPClient: &http.Client{Timeout: 5 * time.Second},
-		PhoenixURL: server.URL,
-	}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 
 	raw, warnings, err := reg.clusterCall("search_messages", map[string]any{"query": "hello"})
 	if err != nil {
@@ -67,19 +64,9 @@ func TestClusterCallSuccess(t *testing.T) {
 }
 
 func TestClusterCallWithWarnings(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
-			"results":  []map[string]any{},
-			"warnings": []string{"node@10.0.0.2 unreachable"},
-		})
-	}))
-	defer server.Close()
+	server := phoenixServing(t, []map[string]any{}, "node@10.0.0.2 unreachable")
 
-	reg := &Registry{
-		HTTPClient: &http.Client{Timeout: 5 * time.Second},
-		PhoenixURL: server.URL,
-	}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 
 	_, warnings, err := reg.clusterCall("list_rooms", map[string]any{})
 	if err != nil {
@@ -98,10 +85,7 @@ func TestClusterCallHTTPError(t *testing.T) {
 	}))
 	defer server.Close()
 
-	reg := &Registry{
-		HTTPClient: &http.Client{Timeout: 5 * time.Second},
-		PhoenixURL: server.URL,
-	}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 
 	_, _, err := reg.clusterCall("search_messages", map[string]any{})
 	if err == nil {
@@ -121,10 +105,7 @@ func TestClusterCallNoConfig(t *testing.T) {
 }
 
 func TestClusterCallConnectionRefused(t *testing.T) {
-	reg := &Registry{
-		HTTPClient: &http.Client{Timeout: 2 * time.Second},
-		PhoenixURL: "http://127.0.0.1:59999", // nothing listening
-	}
+	reg := clusterRegistry("http://127.0.0.1:59999", 2*time.Second) // nothing listening
 
 	_, _, err := reg.clusterCall("search_messages", map[string]any{"query": "test"})
 	if err == nil {
@@ -142,10 +123,7 @@ func TestClusterCallMalformedJSON(t *testing.T) {
 	}))
 	defer server.Close()
 
-	reg := &Registry{
-		HTTPClient: &http.Client{Timeout: 5 * time.Second},
-		PhoenixURL: server.URL,
-	}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 
 	_, _, err := reg.clusterCall("search_messages", map[string]any{})
 	if err == nil {
@@ -186,10 +164,7 @@ func TestClusterCallTimeout(t *testing.T) {
 	}))
 	defer server.Close()
 
-	reg := &Registry{
-		HTTPClient: &http.Client{Timeout: 50 * time.Millisecond},
-		PhoenixURL: server.URL,
-	}
+	reg := clusterRegistry(server.URL, 50*time.Millisecond)
 
 	_, _, err := reg.clusterCall("search_messages", map[string]any{"query": "test"})
 	if err == nil {

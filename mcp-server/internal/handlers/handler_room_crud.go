@@ -94,6 +94,17 @@ func managedTagsNote(removed []string) string {
 		". The Knowledge Linter and room status own these; they cannot be set by hand."
 }
 
+// stripManagedTagArg drops hub-managed tags from *tags and returns the note for
+// the reply, or "" when there were none.
+func stripManagedTagArg(tags *string) string {
+	clean, removed := council.StripManagedTags(*tags)
+	if len(removed) == 0 {
+		return ""
+	}
+	*tags = clean
+	return managedTagsNote(removed)
+}
+
 // appendNote adds note to the text of a room tool's result.
 func appendNote(res *mcp.CallToolResult, out ToolOutput, err error, note string) (*mcp.CallToolResult, ToolOutput, error) {
 	if err != nil || note == "" || res == nil {
@@ -109,11 +120,52 @@ func appendNote(res *mcp.CallToolResult, out ToolOutput, err error, note string)
 	return res, out, err
 }
 
-func (r *Registry) handleCreateRoom(ctx context.Context, req *mcp.CallToolRequest, args CreateRoomInput) (*mcp.CallToolResult, ToolOutput, error) {
-	note := ""
-	if clean, removed := council.StripManagedTags(args.Tags); len(removed) > 0 {
-		args.Tags, note = clean, managedTagsNote(removed)
+// validateRoomArgs resolves the id/room_id alias and checks the metadata that
+// create_room and get_or_create_room share. problem is the error reply, or "".
+func validateRoomArgs(id, roomIDAlias, topic, project, techStack, tags, systemPrompt, workItems string) (roomID, problem string) {
+	roomID, err := resolveAlias(id, "id", roomIDAlias, "room_id")
+	if err != nil {
+		return "", "Error: " + err.Error()
 	}
+	if roomID == "" {
+		return "", "Error: id is required (room_id is accepted as an alias)."
+	}
+	if err := validateSize("id", roomID, maxIDLen); err != nil {
+		return "", "Error: " + err.Error()
+	}
+	if err := validateRoomMetadata(topic, project, techStack, tags, systemPrompt); err != nil {
+		return "", "Error: " + err.Error()
+	}
+	if err := validateWorkItems(workItems); err != nil {
+		return "", "Error: " + err.Error()
+	}
+	return roomID, ""
+}
+
+// applyNewRoomSettings writes the fields CreateRoom does not take. A failure is
+// logged and does not undo the create.
+func (r *Registry) applyNewRoomSettings(roomID, visibility, repo, workItems string) {
+	// Visibility defaults to public at the DB level; only act on private.
+	if visibility != "" {
+		if err := r.Server.SetVisibility(roomID, visibility); err != nil {
+			r.Server.Logger.Error("Failed to set room visibility", "id", roomID, "error", err)
+		}
+	}
+	// Repo is used for {sha:...} commit-link resolution at render time.
+	if repo != "" {
+		if err := r.Server.SetRepo(roomID, repo); err != nil {
+			r.Server.Logger.Error("Failed to set room repo", "id", roomID, "error", err)
+		}
+	}
+	if workItems != "" {
+		if err := r.Server.SetWorkItems(roomID, workItems); err != nil {
+			r.Server.Logger.Error("Failed to set room work_items", "id", roomID, "error", err)
+		}
+	}
+}
+
+func (r *Registry) handleCreateRoom(ctx context.Context, req *mcp.CallToolRequest, args CreateRoomInput) (*mcp.CallToolResult, ToolOutput, error) {
+	note := stripManagedTagArg(&args.Tags)
 	res, out, err := r.createRoom(ctx, req, args)
 	return appendNote(res, out, err, note)
 }
@@ -121,24 +173,11 @@ func (r *Registry) handleCreateRoom(ctx context.Context, req *mcp.CallToolReques
 func (r *Registry) createRoom(ctx context.Context, req *mcp.CallToolRequest, args CreateRoomInput) (*mcp.CallToolResult, ToolOutput, error) {
 	msg := textResult
 
-	roomID, aerr := resolveAlias(args.ID, "id", args.RoomID, "room_id")
-	if aerr != nil {
-		return msg("Error: " + aerr.Error())
+	roomID, problem := validateRoomArgs(args.ID, args.RoomID, args.Topic, args.Project, args.TechStack, args.Tags, args.SystemPrompt, args.WorkItems)
+	if problem != "" {
+		return msg(problem)
 	}
 	args.ID = roomID
-
-	if args.ID == "" {
-		return msg("Error: id is required (room_id is accepted as an alias).")
-	}
-	if err := validateSize("id", args.ID, maxIDLen); err != nil {
-		return msg("Error: " + err.Error())
-	}
-	if err := validateRoomMetadata(args.Topic, args.Project, args.TechStack, args.Tags, args.SystemPrompt); err != nil {
-		return msg("Error: " + err.Error())
-	}
-	if err := validateWorkItems(args.WorkItems); err != nil {
-		return msg("Error: " + err.Error())
-	}
 
 	// Apply template defaults (explicit user args take precedence)
 	if args.Template != "" {
@@ -190,24 +229,7 @@ func (r *Registry) createRoom(ctx context.Context, req *mcp.CallToolRequest, arg
 		return nil, ToolOutput{}, err
 	}
 
-	// Apply visibility (defaults to public at the DB level; only act on private).
-	if args.Visibility != "" {
-		if err := r.Server.SetVisibility(args.ID, args.Visibility); err != nil {
-			r.Server.Logger.Error("Failed to set room visibility", "id", args.ID, "error", err)
-		}
-	}
-
-	// Apply repo (used for {sha:...} commit-link resolution at render time).
-	if args.Repo != "" {
-		if err := r.Server.SetRepo(args.ID, args.Repo); err != nil {
-			r.Server.Logger.Error("Failed to set room repo", "id", args.ID, "error", err)
-		}
-	}
-	if args.WorkItems != "" {
-		if err := r.Server.SetWorkItems(args.ID, args.WorkItems); err != nil {
-			r.Server.Logger.Error("Failed to set room work_items", "id", args.ID, "error", err)
-		}
-	}
+	r.applyNewRoomSettings(args.ID, args.Visibility, args.Repo, args.WorkItems)
 
 	// Post initial message for new rooms created from a template
 	if args.Template != "" {
@@ -262,37 +284,44 @@ func writeCreateRoomInfoLines(b *strings.Builder, args CreateRoomInput) {
 	if args.Template != "" {
 		fmt.Fprintf(b, "**Template:** %s\n", args.Template)
 	}
-	if args.Topic != "" {
-		fmt.Fprintf(b, "**Topic:** %s\n", args.Topic)
-	}
-	if args.Project != "" {
-		fmt.Fprintf(b, "**Project:** %s\n", args.Project)
-	}
-	if args.Tags != "" {
-		fmt.Fprintf(b, "**Tags:** %s\n", args.Tags)
-	}
+	writeRoomIdentityLines(b, args.Topic, args.Project, args.Tags)
 	if args.RelatedRooms != "" {
 		b.WriteString(relatedEcho(args.RelatedRooms))
 	}
-	if args.Repo != "" {
-		fmt.Fprintf(b, "**Repo:** %s ({sha:...} tokens resolve to commit links)\n", args.Repo)
-	}
-	if args.WorkItems != "" {
-		fmt.Fprintf(b, "**Work items:** %s ({wi:...} tokens resolve to tracker links)\n", args.WorkItems)
-	}
-	if strings.EqualFold(strings.TrimSpace(args.Visibility), "private") {
-		fmt.Fprintf(b, "**Visibility:** private (node-local — excluded from cluster fan-out)\n")
-	}
+	writeRoomLinkLines(b, args.Repo, args.WorkItems, args.Visibility)
 	if args.RelatedRooms == "" {
 		fmt.Fprintf(b, "\n**Tip:** No related_rooms set — link parent/sibling rooms for cross-room navigation.\n")
 	}
 }
 
-func (r *Registry) handleGetOrCreateRoom(ctx context.Context, req *mcp.CallToolRequest, args GetOrCreateRoomInput) (*mcp.CallToolResult, ToolOutput, error) {
-	note := ""
-	if clean, removed := council.StripManagedTags(args.Tags); len(removed) > 0 {
-		args.Tags, note = clean, managedTagsNote(removed)
+// writeRoomIdentityLines and writeRoomLinkLines echo the caller's metadata; the
+// related_rooms echo goes between them.
+func writeRoomIdentityLines(b *strings.Builder, topic, project, tags string) {
+	if topic != "" {
+		fmt.Fprintf(b, "**Topic:** %s\n", topic)
 	}
+	if project != "" {
+		fmt.Fprintf(b, "**Project:** %s\n", project)
+	}
+	if tags != "" {
+		fmt.Fprintf(b, "**Tags:** %s\n", tags)
+	}
+}
+
+func writeRoomLinkLines(b *strings.Builder, repo, workItems, visibility string) {
+	if repo != "" {
+		fmt.Fprintf(b, "**Repo:** %s ({sha:...} tokens resolve to commit links)\n", repo)
+	}
+	if workItems != "" {
+		fmt.Fprintf(b, "**Work items:** %s ({wi:...} tokens resolve to tracker links)\n", workItems)
+	}
+	if strings.EqualFold(strings.TrimSpace(visibility), "private") {
+		fmt.Fprintf(b, "**Visibility:** private (node-local — excluded from cluster fan-out)\n")
+	}
+}
+
+func (r *Registry) handleGetOrCreateRoom(ctx context.Context, req *mcp.CallToolRequest, args GetOrCreateRoomInput) (*mcp.CallToolResult, ToolOutput, error) {
+	note := stripManagedTagArg(&args.Tags)
 	res, out, err := r.getOrCreateRoom(ctx, req, args)
 	return appendNote(res, out, err, note)
 }
@@ -300,24 +329,11 @@ func (r *Registry) handleGetOrCreateRoom(ctx context.Context, req *mcp.CallToolR
 func (r *Registry) getOrCreateRoom(ctx context.Context, req *mcp.CallToolRequest, args GetOrCreateRoomInput) (*mcp.CallToolResult, ToolOutput, error) {
 	msg := textResult
 
-	roomID, aerr := resolveAlias(args.ID, "id", args.RoomID, "room_id")
-	if aerr != nil {
-		return msg("Error: " + aerr.Error())
+	roomID, problem := validateRoomArgs(args.ID, args.RoomID, args.Topic, args.Project, args.TechStack, args.Tags, args.SystemPrompt, args.WorkItems)
+	if problem != "" {
+		return msg(problem)
 	}
 	args.ID = roomID
-
-	if args.ID == "" {
-		return msg("Error: id is required (room_id is accepted as an alias).")
-	}
-	if err := validateSize("id", args.ID, maxIDLen); err != nil {
-		return msg("Error: " + err.Error())
-	}
-	if err := validateRoomMetadata(args.Topic, args.Project, args.TechStack, args.Tags, args.SystemPrompt); err != nil {
-		return msg("Error: " + err.Error())
-	}
-	if err := validateWorkItems(args.WorkItems); err != nil {
-		return msg("Error: " + err.Error())
-	}
 
 	// Try to get existing room
 	room, err := r.Server.GetRoom(args.ID)
@@ -333,28 +349,12 @@ func (r *Registry) getOrCreateRoom(ctx context.Context, req *mcp.CallToolRequest
 		if args.DryRun == "true" {
 			var b strings.Builder
 			fmt.Fprintf(&b, "**Would create** room '%s'. Nothing written — remove dry_run to actually create it.\n", args.ID)
-			if args.Topic != "" {
-				fmt.Fprintf(&b, "**Topic:** %s\n", args.Topic)
-			}
-			if args.Project != "" {
-				fmt.Fprintf(&b, "**Project:** %s\n", args.Project)
-			}
-			if args.Tags != "" {
-				fmt.Fprintf(&b, "**Tags:** %s\n", args.Tags)
-			}
+			writeRoomIdentityLines(&b, args.Topic, args.Project, args.Tags)
 			if args.RelatedRooms != "" {
 				b.WriteString(relatedEcho(args.RelatedRooms))
 				b.WriteString(r.danglingRelatedWarning(args.RelatedRooms))
 			}
-			if args.Repo != "" {
-				fmt.Fprintf(&b, "**Repo:** %s ({sha:...} tokens resolve to commit links)\n", args.Repo)
-			}
-			if args.WorkItems != "" {
-				fmt.Fprintf(&b, "**Work items:** %s ({wi:...} tokens resolve to tracker links)\n", args.WorkItems)
-			}
-			if strings.EqualFold(strings.TrimSpace(args.Visibility), "private") {
-				fmt.Fprintf(&b, "**Visibility:** private (node-local — excluded from cluster fan-out)\n")
-			}
+			writeRoomLinkLines(&b, args.Repo, args.WorkItems, args.Visibility)
 			r.appendSimilarRooms(&b, args.ID, args.Topic, args.Project, args.Tags)
 			b.WriteString(r.peerProjectRoomsNote(args.Project, args.ID))
 			return msg(b.String())
@@ -365,21 +365,7 @@ func (r *Registry) getOrCreateRoom(ctx context.Context, req *mcp.CallToolRequest
 			r.Server.Logger.Error("Failed to create room", "id", args.ID, "error", err)
 			return nil, ToolOutput{}, err
 		}
-		if args.Visibility != "" {
-			if err := r.Server.SetVisibility(args.ID, args.Visibility); err != nil {
-				r.Server.Logger.Error("Failed to set room visibility", "id", args.ID, "error", err)
-			}
-		}
-		if args.Repo != "" {
-			if err := r.Server.SetRepo(args.ID, args.Repo); err != nil {
-				r.Server.Logger.Error("Failed to set room repo", "id", args.ID, "error", err)
-			}
-		}
-		if args.WorkItems != "" {
-			if err := r.Server.SetWorkItems(args.ID, args.WorkItems); err != nil {
-				r.Server.Logger.Error("Failed to set room work_items", "id", args.ID, "error", err)
-			}
-		}
+		r.applyNewRoomSettings(args.ID, args.Visibility, args.Repo, args.WorkItems)
 		room, _ = r.Server.GetRoom(args.ID)
 		created = true
 	}

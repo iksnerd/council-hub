@@ -116,10 +116,7 @@ func (r *Registry) renderClusterMessages(results []ClusterSearchResult, warnings
 	var b strings.Builder
 	fmt.Fprintf(&b, "Found %d message(s) across cluster:\n\n", len(results))
 	for _, m := range results {
-		ts := m.Timestamp
-		if len(ts) > 19 {
-			ts = ts[:19]
-		}
+		ts := clipTimestamp(m.Timestamp, 19)
 		fmt.Fprintf(&b, "---\n**#%s** [%s] [%s] %s in **%s** (%s):\n\n%s\n\n", m.ID, m.SourceNode, ts, m.Author, m.RoomID, m.MessageType, council.DisplayContent(mapClusterMessage(m)))
 	}
 
@@ -393,10 +390,7 @@ func (r *Registry) handleReadRoomCluster(args ReadRoomInput) (*mcp.CallToolResul
 	}
 
 	if room == nil {
-		var b strings.Builder
-		fmt.Fprintf(&b, "Error: room '%s' not found on any cluster node.", args.RoomID)
-		formatClusterWarnings(&b, warnings)
-		return msg(b.String())
+		return clusterRoomNotFound(args.RoomID, warnings)
 	}
 
 	var b strings.Builder
@@ -467,16 +461,9 @@ func appendClusterRoomSummary(b *strings.Builder, tr ClusterReadTranscriptResult
 		return
 	}
 
-	ids := make([]string, 0, len(tr.Messages))
-	for _, m := range tr.Messages {
-		ids = append(ids, m.ID)
-	}
-	short := council.NewShortIDs(ids)
+	short := clusterShortIDs(tr.Messages)
 	block := func(m ClusterSearchResult) {
-		ts := m.Timestamp
-		if len(ts) > 19 {
-			ts = ts[:19]
-		}
+		ts := clipTimestamp(m.Timestamp, 19)
 		appendMessageBlock(b, short, m.ID, ts, m.Author, m.MessageType, council.DisplayContent(mapClusterMessage(m)), repo, workItems, false)
 	}
 
@@ -501,6 +488,32 @@ func appendClusterRoomSummary(b *strings.Builder, tr ClusterReadTranscriptResult
 		}
 	}
 	b.WriteString("\n*Full sequential history: read_transcript. Raw recent feed: read_room(include_last_n=N).*\n")
+}
+
+// clusterShortIDs builds the display prefixes for a set of cluster messages.
+func clusterShortIDs(messages []ClusterSearchResult) *council.ShortIDs {
+	ids := make([]string, 0, len(messages))
+	for _, m := range messages {
+		ids = append(ids, m.ID)
+	}
+	return council.NewShortIDs(ids)
+}
+
+// clipTimestamp cuts a peer's timestamp string to at most maxBytes (19 keeps
+// seconds, 16 keeps minutes).
+func clipTimestamp(ts string, maxBytes int) string {
+	if len(ts) > maxBytes {
+		return ts[:maxBytes]
+	}
+	return ts
+}
+
+// clusterRoomNotFound is the reply when no node has the room.
+func clusterRoomNotFound(roomID string, warnings []string) (*mcp.CallToolResult, ToolOutput, error) {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Error: room '%s' not found on any cluster node.", roomID)
+	formatClusterWarnings(&b, warnings)
+	return textResult(b.String())
 }
 
 // localRoomCopy is this node's copy of a room as a cluster row, with its message count.
@@ -597,10 +610,7 @@ func (r *Registry) handleReadRoomClusterWithMessages(args ReadRoomInput) (*mcp.C
 	}
 
 	if localResult == nil {
-		var b strings.Builder
-		fmt.Fprintf(&b, "Error: room '%s' not found on any cluster node.", args.RoomID)
-		formatClusterWarnings(&b, warnings)
-		return msg(b.String())
+		return clusterRoomNotFound(args.RoomID, warnings)
 	}
 
 	room := localResult.Room
@@ -619,16 +629,9 @@ func (r *Registry) handleReadRoomClusterWithMessages(args ReadRoomInput) (*mcp.C
 		}
 		if len(messages) > 0 {
 			fmt.Fprintf(&b, "\n---\n**Recent messages (%d):**\n", len(messages))
-			remoteIDList := make([]string, 0, len(messages))
+			remoteIDs := clusterShortIDs(messages)
 			for _, m := range messages {
-				remoteIDList = append(remoteIDList, m.ID)
-			}
-			remoteIDs := council.NewShortIDs(remoteIDList)
-			for _, m := range messages {
-				ts := m.Timestamp
-				if len(ts) > 19 {
-					ts = ts[:19]
-				}
+				ts := clipTimestamp(m.Timestamp, 19)
 				appendMessageBlock(&b, remoteIDs, m.ID, ts, m.Author, m.MessageType, council.DisplayContent(mapClusterMessage(m)), room.Repo, room.WorkItems, m.Pinned)
 			}
 		}
@@ -663,10 +666,7 @@ func (r *Registry) handleReadTranscriptCluster(args ReadTranscriptInput, roomID 
 	}
 
 	if result == nil {
-		var b strings.Builder
-		fmt.Fprintf(&b, "Error: room '%s' not found on any cluster node.", roomID)
-		formatClusterWarnings(&b, warnings)
-		return msg(b.String())
+		return clusterRoomNotFound(roomID, warnings)
 	}
 
 	room := mapClusterRoom(result.Room)
@@ -884,10 +884,7 @@ func (r *Registry) renderClusterSearch(args SearchMessagesInput, results []Clust
 
 	if args.SummaryOnly == "true" {
 		for _, m := range results {
-			ts := m.Timestamp
-			if len(ts) > 16 {
-				ts = ts[:16]
-			}
+			ts := clipTimestamp(m.Timestamp, 16)
 			excerpt := council.TruncateRunes(council.DisplayContent(mapClusterMessage(m)), excerptLimit(args.ExcerptChars), " ", 80)
 			excerpt = strings.ReplaceAll(excerpt, "\n", " ")
 			fmt.Fprintf(&b, "- [%s] #%s | %s | %s | %s | %s | %s\n", clusterRowLabel(m, args.Query != ""), m.ID, ts, m.Author, m.RoomID, m.MessageType, excerpt)
@@ -916,18 +913,9 @@ func (r *Registry) handleListRoomsCluster(args ListRoomsInput) (*mcp.CallToolRes
 	// unless a status, search or related_to is given (status=all lifts it).
 	limit := intParam(args.Limit, 50)
 	offset := intParam(args.Offset, 0)
-	status := args.Status
-	hideResolved := false
-	switch {
-	case status == "all":
-		status = ""
-	case status == "" && args.Search == "" && args.RelatedTo == "":
-		hideResolved = true
-	}
-	switch args.Archived {
-	case "", "true", "false":
-	default:
-		return listRoomsResult(fmt.Sprintf("Error: archived must be 'true' or 'false', got '%s'.", args.Archived), newListRoomsOutput(nil, nil))
+	status, hideResolved := listStatusFilter(args)
+	if problem := archivedFilterProblem(args.Archived); problem != "" {
+		return listRoomsResult(problem, newListRoomsOutput(nil, nil))
 	}
 	// Each node returns its first limit+offset rooms; the page is cut after the
 	// merge, since a per-node offset would skip the wrong rows.
@@ -1116,10 +1104,7 @@ func containsString(list []string, s string) bool {
 }
 
 func (r *Registry) renderClusterRooms(args ListRoomsInput, results []ClusterRoomResult, warnings []string, omittedResolved int) (*mcp.CallToolResult, ListRoomsOutput, error) {
-	hiddenNote := ""
-	if omittedResolved > 0 {
-		hiddenNote = fmt.Sprintf("\n(%d resolved room(s) not shown — pass status=resolved or status=all to include them.)\n", omittedResolved)
-	}
+	hiddenNote := resolvedHiddenNote(omittedResolved)
 	if len(results) == 0 {
 		var b strings.Builder
 		b.WriteString("No rooms found matching the given filters (cluster-wide).")
@@ -1141,10 +1126,7 @@ func (r *Registry) renderClusterRooms(args ListRoomsInput, results []ClusterRoom
 			if project == "" {
 				project = "-"
 			}
-			updatedAt := rm.UpdatedAt
-			if len(updatedAt) > 16 {
-				updatedAt = updatedAt[:16]
-			}
+			updatedAt := clipTimestamp(rm.UpdatedAt, 16)
 			// Message count and pinned excerpt come from the owning node; the read
 			// cursor is node-local, so it is not shown here.
 			counts := ""
@@ -1245,10 +1227,7 @@ func (r *Registry) handleRoomStatsCluster(args RoomStatsInput) (*mcp.CallToolRes
 		results = append(results, *stats)
 	}
 	if len(results) == 0 {
-		var b strings.Builder
-		fmt.Fprintf(&b, "Error: room '%s' not found on any cluster node.", args.RoomID)
-		formatClusterWarnings(&b, warnings)
-		return msg(b.String())
+		return clusterRoomNotFound(args.RoomID, warnings)
 	}
 	return r.renderClusterStats(bestClusterStats(results), warnings)
 }

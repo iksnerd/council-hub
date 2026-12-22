@@ -10,28 +10,18 @@ import (
 )
 
 func TestHandleListRoomsCluster(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
-			"results": []map[string]any{
-				{
-					"id":          "cluster-room",
-					"description": "A cluster room",
-					"status":      "active",
-					"project":     "proj",
-					"updated_at":  "2026-04-01T12:00:00",
-					"source_node": "council_hub@10.0.0.5",
-				},
-			},
-			"warnings": []string{"council_hub@10.0.0.7 unreachable"},
-		})
-	}))
-	defer server.Close()
+	server := phoenixServing(t, []map[string]any{
+		{
+			"id":          "cluster-room",
+			"description": "A cluster room",
+			"status":      "active",
+			"project":     "proj",
+			"updated_at":  "2026-04-01T12:00:00",
+			"source_node": "council_hub@10.0.0.5",
+		},
+	}, "council_hub@10.0.0.7 unreachable")
 
-	reg := &Registry{
-		HTTPClient: &http.Client{Timeout: 5 * time.Second},
-		PhoenixURL: server.URL,
-	}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 
 	result, _, err := reg.handleListRoomsCluster(ListRoomsInput{Project: "proj"})
 	if err != nil {
@@ -64,10 +54,7 @@ func TestHandleListRoomsClusterForwardsAllFilters(t *testing.T) {
 	}))
 	defer server.Close()
 
-	reg := &Registry{
-		HTTPClient: &http.Client{Timeout: 5 * time.Second},
-		PhoenixURL: server.URL,
-	}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 
 	_, _, err := reg.handleListRoomsCluster(ListRoomsInput{
 		Project:      "keep",
@@ -100,33 +87,23 @@ func TestHandleListRoomsClusterForwardsAllFilters(t *testing.T) {
 }
 
 func TestHandleReadRoomCluster(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
-			"results": []map[string]any{
-				{
-					"id":            "read-room-id",
-					"description":   "Room Description",
-					"status":        "active",
-					"project":       "Test Project",
-					"tech_stack":    "Go",
-					"tags":          "test",
-					"system_prompt": "You are testing.",
-					"related_rooms": "other-room",
-					"created_at":    "2026-04-01T12:00:00",
-					"updated_at":    "2026-04-01T12:00:00",
-					"source_node":   "test_node@10.0.0.1",
-				},
-			},
-			"warnings": []string{},
-		})
-	}))
-	defer server.Close()
+	server := phoenixServing(t, []map[string]any{
+		{
+			"id":            "read-room-id",
+			"description":   "Room Description",
+			"status":        "active",
+			"project":       "Test Project",
+			"tech_stack":    "Go",
+			"tags":          "test",
+			"system_prompt": "You are testing.",
+			"related_rooms": "other-room",
+			"created_at":    "2026-04-01T12:00:00",
+			"updated_at":    "2026-04-01T12:00:00",
+			"source_node":   "test_node@10.0.0.1",
+		},
+	})
 
-	reg := &Registry{
-		HTTPClient: &http.Client{Timeout: 5 * time.Second},
-		PhoenixURL: server.URL,
-	}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 
 	result, _, err := reg.handleReadRoomCluster(ReadRoomInput{RoomID: "read-room-id", ClusterWide: "true"})
 	if err != nil {
@@ -146,19 +123,9 @@ func TestHandleReadRoomCluster(t *testing.T) {
 }
 
 func TestHandleReadRoomClusterNotFound(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
-			"results":  []map[string]any{},
-			"warnings": []string{"node unreachable"},
-		})
-	}))
-	defer server.Close()
+	server := phoenixServing(t, []map[string]any{}, "node unreachable")
 
-	reg := &Registry{
-		HTTPClient: &http.Client{Timeout: 5 * time.Second},
-		PhoenixURL: server.URL,
-	}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 
 	result, _, err := reg.handleReadRoomCluster(ReadRoomInput{RoomID: "nonexistent", ClusterWide: "true"})
 	if err != nil {
@@ -202,10 +169,7 @@ func TestHandleReadRoomClusterIncludeLastN(t *testing.T) {
 	}))
 	defer server.Close()
 
-	reg := &Registry{
-		HTTPClient: &http.Client{Timeout: 5 * time.Second},
-		PhoenixURL: server.URL,
-	}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 
 	result, _, err := reg.handleReadRoomCluster(ReadRoomInput{RoomID: "read-room-id", ClusterWide: "true", IncludeLastN: "5"})
 	if err != nil {
@@ -256,31 +220,21 @@ func TestHandleListRoomsBranching(t *testing.T) {
 }
 
 func TestHandleListRoomsClusterVerbose(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
-			"results": []map[string]any{
-				{
-					"id":            "verbose-room",
-					"description":   "A verbose room description",
-					"status":        "active",
-					"project":       "proj",
-					"tech_stack":    "Elixir, Go",
-					"tags":          "distributed,erlang",
-					"related_rooms": "other-room",
-					"updated_at":    "2026-04-01T12:00:00",
-					"source_node":   "council_hub@10.0.0.5",
-				},
-			},
-			"warnings": []string{},
-		})
-	}))
-	defer server.Close()
+	server := phoenixServing(t, []map[string]any{
+		{
+			"id":            "verbose-room",
+			"description":   "A verbose room description",
+			"status":        "active",
+			"project":       "proj",
+			"tech_stack":    "Elixir, Go",
+			"tags":          "distributed,erlang",
+			"related_rooms": "other-room",
+			"updated_at":    "2026-04-01T12:00:00",
+			"source_node":   "council_hub@10.0.0.5",
+		},
+	})
 
-	reg := &Registry{
-		HTTPClient: &http.Client{Timeout: 5 * time.Second},
-		PhoenixURL: server.URL,
-	}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 
 	result, _, err := reg.handleListRoomsCluster(ListRoomsInput{Verbose: "true"})
 	if err != nil {
@@ -303,28 +257,18 @@ func TestHandleListRoomsClusterVerbose(t *testing.T) {
 }
 
 func TestHandleListRoomsClusterCompact(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
-			"results": []map[string]any{
-				{
-					"id":          "compact-room",
-					"description": "Short topic",
-					"status":      "active",
-					"project":     "proj",
-					"updated_at":  "2026-04-01T12:00:00",
-					"source_node": "node@host",
-				},
-			},
-			"warnings": []string{},
-		})
-	}))
-	defer server.Close()
+	server := phoenixServing(t, []map[string]any{
+		{
+			"id":          "compact-room",
+			"description": "Short topic",
+			"status":      "active",
+			"project":     "proj",
+			"updated_at":  "2026-04-01T12:00:00",
+			"source_node": "node@host",
+		},
+	})
 
-	reg := &Registry{
-		HTTPClient: &http.Client{Timeout: 5 * time.Second},
-		PhoenixURL: server.URL,
-	}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 
 	// Default (compact) mode
 	result, _, err := reg.handleListRoomsCluster(ListRoomsInput{})
@@ -343,19 +287,9 @@ func TestHandleListRoomsClusterCompact(t *testing.T) {
 }
 
 func TestHandleListRoomsClusterEmpty(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
-			"results":  []map[string]any{},
-			"warnings": []string{},
-		})
-	}))
-	defer server.Close()
+	server := phoenixServing(t, []map[string]any{})
 
-	reg := &Registry{
-		HTTPClient: &http.Client{Timeout: 5 * time.Second},
-		PhoenixURL: server.URL,
-	}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 
 	result, _, err := reg.handleListRoomsCluster(ListRoomsInput{})
 	if err != nil {
@@ -394,7 +328,7 @@ func TestHandleListRoomsClusterReportsOmittedResolved(t *testing.T) {
 	}))
 	defer server.Close()
 
-	reg := &Registry{HTTPClient: &http.Client{Timeout: 5 * time.Second}, PhoenixURL: server.URL}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 	result, out, err := reg.handleListRoomsCluster(ListRoomsInput{Project: "p"})
 	if err != nil {
 		t.Fatal(err)
@@ -418,22 +352,15 @@ func TestHandleListRoomsClusterReportsOmittedResolved(t *testing.T) {
 }
 
 func TestHandleListRoomsClusterShowsCountAndPin(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
-			"results": []map[string]any{
-				{"id": "pinned-room", "description": "topic one", "status": "active", "project": "p", "updated_at": "2026-04-01T12:00:00",
-					"message_count": 7, "pinned_excerpt": "Final answer: ship it", "source_node": "a@1"},
-				{"id": "plain-room", "description": "topic two", "status": "active", "project": "p", "updated_at": "2026-04-01T11:00:00",
-					"message_count": 0, "pinned_excerpt": "", "source_node": "a@1"},
-				{"id": "old-peer-room", "description": "topic three", "status": "active", "project": "p", "updated_at": "2026-04-01T10:00:00", "source_node": "b@1"},
-			},
-			"warnings": []string{},
-		})
-	}))
-	defer server.Close()
+	server := phoenixServing(t, []map[string]any{
+		{"id": "pinned-room", "description": "topic one", "status": "active", "project": "p", "updated_at": "2026-04-01T12:00:00",
+			"message_count": 7, "pinned_excerpt": "Final answer: ship it", "source_node": "a@1"},
+		{"id": "plain-room", "description": "topic two", "status": "active", "project": "p", "updated_at": "2026-04-01T11:00:00",
+			"message_count": 0, "pinned_excerpt": "", "source_node": "a@1"},
+		{"id": "old-peer-room", "description": "topic three", "status": "active", "project": "p", "updated_at": "2026-04-01T10:00:00", "source_node": "b@1"},
+	})
 
-	reg := &Registry{HTTPClient: &http.Client{Timeout: 5 * time.Second}, PhoenixURL: server.URL}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 	result, out, err := reg.handleListRoomsCluster(ListRoomsInput{Status: "all"})
 	if err != nil {
 		t.Fatal(err)
@@ -482,7 +409,7 @@ func TestHandleListRoomsClusterOlderPeerDegradesWithReadableWarnings(t *testing.
 	}))
 	defer server.Close()
 
-	reg := &Registry{HTTPClient: &http.Client{Timeout: 5 * time.Second}, PhoenixURL: server.URL}
+	reg := clusterRegistry(server.URL, 5*time.Second)
 	result, out, err := reg.handleListRoomsCluster(ListRoomsInput{Project: "p"})
 	if err != nil {
 		t.Fatal(err)
@@ -516,19 +443,13 @@ func TestHandleListRoomsClusterOlderPeerDegradesWithReadableWarnings(t *testing.
 // Cluster merge keeps source_node and the compact fields; the verbose-only
 // fields appear only with verbose=true.
 func TestHandleListRoomsClusterStructuredCompactVsVerbose(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(map[string]any{
-			"results": []map[string]any{{
-				"id": "cs-room", "description": "Topic", "status": "active", "project": "proj",
-				"tags": "a,b", "related_rooms": "other", "updated_at": "2026-04-01T12:00:00",
-				"last_activity": "2026-04-02T10:00:00", "archived_at": "2026-04-03T10:00:00",
-				"source_node": "council_hub@10.0.0.5",
-			}},
-			"warnings": []string{},
-		})
-	}))
-	defer server.Close()
-	reg := &Registry{HTTPClient: &http.Client{Timeout: 5 * time.Second}, PhoenixURL: server.URL}
+	server := phoenixServing(t, []map[string]any{{
+		"id": "cs-room", "description": "Topic", "status": "active", "project": "proj",
+		"tags": "a,b", "related_rooms": "other", "updated_at": "2026-04-01T12:00:00",
+		"last_activity": "2026-04-02T10:00:00", "archived_at": "2026-04-03T10:00:00",
+		"source_node": "council_hub@10.0.0.5",
+	}})
+	reg := clusterRegistry(server.URL, 5*time.Second)
 
 	_, out, err := reg.handleListRoomsCluster(ListRoomsInput{})
 	if err != nil || len(out.Rooms) != 1 {

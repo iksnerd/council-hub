@@ -69,50 +69,32 @@ defmodule CouncilHubUi.CouncilMessages do
     base = from(m in Message, as: :msg) |> live_messages()
 
     base =
-      case Map.get(params, "query") do
-        nil ->
-          base
+      filter_param(base, Map.get(params, "query"), fn query, q ->
+        words = String.split(q, ~r/\s+/, trim: true)
 
-        "" ->
-          base
-
-        q ->
-          words = String.split(q, ~r/\s+/, trim: true)
-
-          Enum.reduce(words, base, fn word, acc ->
-            pattern = "%#{word}%"
-            from([msg: m] in acc, where: like(m.content, ^pattern))
-          end)
-      end
+        Enum.reduce(words, query, fn word, acc ->
+          pattern = "%#{word}%"
+          from([msg: m] in acc, where: like(m.content, ^pattern))
+        end)
+      end)
 
     # Exact {wi:ID} token (Go SearchMessagesByWorkItem): instr, not LIKE, so "_"
     # in an id is not a wildcard.
     base =
-      case Map.get(params, "work_item") do
-        nil ->
-          base
-
-        "" ->
-          base
-
-        id ->
-          token = "{wi:" <> id <> "}"
-          from([msg: m] in base, where: fragment("instr(?, ?) > 0", m.content, ^token))
-      end
+      filter_param(base, Map.get(params, "work_item"), fn query, id ->
+        token = "{wi:" <> id <> "}"
+        from([msg: m] in query, where: fragment("instr(?, ?) > 0", m.content, ^token))
+      end)
 
     base =
-      case Map.get(params, "author") do
-        nil -> base
-        "" -> base
-        a -> from([msg: m] in base, where: m.author == ^a)
-      end
+      filter_param(base, Map.get(params, "author"), fn query, a ->
+        from([msg: m] in query, where: m.author == ^a)
+      end)
 
     base =
-      case Map.get(params, "message_type") do
-        nil -> base
-        "" -> base
-        t -> from([msg: m] in base, where: m.message_type == ^t)
-      end
+      filter_param(base, Map.get(params, "message_type"), fn query, t ->
+        from([msg: m] in query, where: m.message_type == ^t)
+      end)
 
     # Message-level tags (Go tagsClause): msg_tags is a normalized CSV, so each
     # wanted tag is looked up as ",tag," in ",csv," with instr. Whole tags only,
@@ -130,40 +112,24 @@ defmodule CouncilHubUi.CouncilMessages do
       end)
 
     base =
-      case Map.get(params, "room_id") do
-        nil -> base
-        "" -> base
-        r -> from([msg: m] in base, where: m.room_id == ^r)
-      end
+      filter_param(base, Map.get(params, "room_id"), fn query, r ->
+        from([msg: m] in query, where: m.room_id == ^r)
+      end)
 
     base =
-      case Map.get(params, "room_ids") do
-        nil ->
-          base
-
-        "" ->
-          base
-
-        ids_str ->
-          ids = ids_str |> String.split(",", trim: true) |> Enum.map(&String.trim/1)
-          from([msg: m] in base, where: m.room_id in ^ids)
-      end
+      filter_param(base, Map.get(params, "room_ids"), fn query, ids_str ->
+        ids = ids_str |> String.split(",", trim: true) |> Enum.map(&String.trim/1)
+        from([msg: m] in query, where: m.room_id in ^ids)
+      end)
 
     base =
-      case Map.get(params, "project") do
-        nil ->
-          base
-
-        "" ->
-          base
-
-        p ->
-          from([msg: m] in base,
-            join: r in Room,
-            on: m.room_id == r.id,
-            where: r.project == ^p
-          )
-      end
+      filter_param(base, Map.get(params, "project"), fn query, p ->
+        from([msg: m] in query,
+          join: r in Room,
+          on: m.room_id == r.id,
+          where: r.project == ^p
+        )
+      end)
 
     base =
       case Timestamps.parse_since(Map.get(params, "since")) do

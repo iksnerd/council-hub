@@ -33,6 +33,38 @@ type RoomStatsInput struct {
 	ClusterWide StringBool `json:"cluster_wide"`
 }
 
+// listStatusFilter is the status rule shared by the local and cluster list_rooms.
+// The default view hides resolved rooms (they are most of a long-lived hub and
+// rarely what the caller wants). An explicit status, a keyword search or a
+// related_to lookup is a targeted ask, so those still see everything.
+func listStatusFilter(args ListRoomsInput) (status string, hideResolved bool) {
+	switch {
+	case args.Status == "all":
+		return "", false
+	case args.Status == "" && args.Search == "" && args.RelatedTo == "":
+		return "", true
+	}
+	return args.Status, false
+}
+
+// archivedFilterProblem is the error reply for a bad archived value, or "".
+func archivedFilterProblem(archived string) string {
+	switch archived {
+	case "", "true", "false":
+		return ""
+	}
+	return fmt.Sprintf("Error: archived must be 'true' or 'false', got '%s'.", archived)
+}
+
+// resolvedHiddenNote says how many resolved rooms the default view left out, so
+// the omission is visible. It is "" when none were.
+func resolvedHiddenNote(omitted int) string {
+	if omitted <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("\n(%d resolved room(s) not shown — pass status=resolved or status=all to include them.)\n", omitted)
+}
+
 func (r *Registry) handleListRooms(ctx context.Context, req *mcp.CallToolRequest, args ListRoomsInput) (*mcp.CallToolResult, ListRoomsOutput, error) {
 	// routeClusterRead is typed to ToolOutput, so the structured rows travel out of
 	// the closures through structured and the router's own output is ignored.
@@ -64,21 +96,9 @@ func (r *Registry) handleListRooms(ctx context.Context, req *mcp.CallToolRequest
 
 	projectNotIn := splitIDList(args.ProjectNotIn)
 
-	// Default view hides resolved rooms (they are most of a long-lived hub and
-	// rarely what the caller wants). An explicit status, a keyword search or a
-	// related_to lookup is a targeted ask, so those still see everything.
-	status := args.Status
-	hideResolved := false
-	switch {
-	case status == "all":
-		status = ""
-	case status == "" && args.Search == "" && args.RelatedTo == "":
-		hideResolved = true
-	}
-	switch args.Archived {
-	case "", "true", "false":
-	default:
-		return listRoomsResult(fmt.Sprintf("Error: archived must be 'true' or 'false', got '%s'.", args.Archived), newListRoomsOutput(nil, nil))
+	status, hideResolved := listStatusFilter(args)
+	if problem := archivedFilterProblem(args.Archived); problem != "" {
+		return listRoomsResult(problem, newListRoomsOutput(nil, nil))
 	}
 	listOpts := council.ListRoomsOptions{
 		Archived:     args.Archived,
@@ -101,16 +121,15 @@ func (r *Registry) handleListRooms(ctx context.Context, req *mcp.CallToolRequest
 	}
 
 	// How many resolved rooms the default view left out, so the omission is visible.
-	hiddenNote := ""
 	omittedResolved := 0
 	if hideResolved {
 		resolvedOpts := listOpts
 		resolvedOpts.ExcludeStatus, resolvedOpts.Status = "", "resolved"
 		if n, cerr := r.Server.CountRooms(resolvedOpts); cerr == nil && n > 0 {
 			omittedResolved = n
-			hiddenNote = fmt.Sprintf("\n(%d resolved room(s) not shown — pass status=resolved or status=all to include them.)\n", n)
 		}
 	}
+	hiddenNote := resolvedHiddenNote(omittedResolved)
 
 	if len(rooms) == 0 {
 		out := newListRoomsOutput(nil, nil)

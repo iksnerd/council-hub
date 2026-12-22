@@ -301,46 +301,31 @@ defmodule CouncilHubUi.Cluster do
   # "never archived"). Say so, once per node. A node that already has a warning
   # (unreachable, or retried with the old function) is not warned twice.
   defp note_old_room_peers(results, warnings, params, opts) do
-    peers = Keyword.get(opts, :nodes, [Node.self() | Node.list()]) -- [Node.self()]
     filtered? = Map.get(params, "archived") in ["true", "false"]
 
     contributing =
       results |> List.flatten() |> Enum.map(&Map.get(&1, :source_node)) |> MapSet.new()
 
     candidates =
-      Enum.filter(peers, fn node ->
+      Enum.filter(remote_peers(opts), fn node ->
         name = Atom.to_string(node)
 
         not Enum.any?(warnings, &String.starts_with?(&1, name)) and
           (filtered? or MapSet.member?(contributing, name))
       end)
 
-    if candidates == [] do
-      warnings
-    else
-      multicall = Keyword.get(opts, :multicall, &default_multicall/4)
+    old = peers_without(:room_archive_fields, candidates, opts)
 
-      old =
-        Enum.zip(
-          candidates,
-          multicall.(candidates, __MODULE__, :supports?, [:room_archive_fields])
-        )
-        |> Enum.flat_map(fn
-          {_node, {:ok, true}} -> []
-          {node, _} -> [node]
-        end)
+    lost =
+      if filtered?,
+        do:
+          "its rooms show no archive state, last message time or link types, and the archived filter was not applied to them",
+        else: "its rooms show no archive state, last message time or link types"
 
-      lost =
-        if filtered?,
-          do:
-            "its rooms show no archive state, last message time or link types, and the archived filter was not applied to them",
-          else: "its rooms show no archive state, last message time or link types"
-
-      warnings ++
-        Enum.map(old, fn node ->
-          "#{node} runs an older version#{version_suffix(node, opts)} without archived/last_activity; #{lost}"
-        end)
-    end
+    warnings ++
+      Enum.map(old, fn node ->
+        "#{node} runs an older version#{version_suffix(node, opts)} without archived/last_activity; #{lost}"
+      end)
   end
 
   # A search whose `work_item` an older peer ignores returns that peer's
@@ -350,20 +335,7 @@ defmodule CouncilHubUi.Cluster do
     case Map.get(params, "work_item") do
       id when is_binary(id) and id != "" ->
         token = "{wi:" <> id <> "}"
-        peers = Keyword.get(opts, :nodes, [Node.self() | Node.list()]) -- [Node.self()]
-
-        old =
-          if peers == [] do
-            []
-          else
-            multicall = Keyword.get(opts, :multicall, &default_multicall/4)
-
-            Enum.zip(peers, multicall.(peers, __MODULE__, :supports?, [:work_item]))
-            |> Enum.flat_map(fn
-              {_node, {:ok, true}} -> []
-              {node, _} -> [node]
-            end)
-          end
+        old = peers_without(:work_item, remote_peers(opts), opts)
 
         filtered =
           Enum.map(results, fn rows ->
@@ -373,13 +345,7 @@ defmodule CouncilHubUi.Cluster do
             end)
           end)
 
-        notes =
-          Enum.map(old, fn node ->
-            "#{node} runs an older version#{version_suffix(node, opts)} without the work_item filter; " <>
-              "its matches were filtered here and may be incomplete"
-          end)
-
-        {filtered, warnings ++ notes}
+        {filtered, warnings ++ filter_notes(old, "work_item", opts)}
 
       _ ->
         {results, warnings}
@@ -402,20 +368,7 @@ defmodule CouncilHubUi.Cluster do
     if wanted == [] do
       {results, warnings}
     else
-      peers = Keyword.get(opts, :nodes, [Node.self() | Node.list()]) -- [Node.self()]
-
-      old =
-        if peers == [] do
-          []
-        else
-          multicall = Keyword.get(opts, :multicall, &default_multicall/4)
-
-          Enum.zip(peers, multicall.(peers, __MODULE__, :supports?, [:tags]))
-          |> Enum.flat_map(fn
-            {_node, {:ok, true}} -> []
-            {node, _} -> [node]
-          end)
-        end
+      old = peers_without(:tags, remote_peers(opts), opts)
 
       old_names = Enum.map(old, &Atom.to_string/1)
 
@@ -427,14 +380,31 @@ defmodule CouncilHubUi.Cluster do
           end)
         end)
 
-      notes =
-        Enum.map(old, fn node ->
-          "#{node} runs an older version#{version_suffix(node, opts)} without the tags filter; " <>
-            "its matches were filtered here and may be incomplete"
-        end)
-
-      {filtered, warnings ++ notes}
+      {filtered, warnings ++ filter_notes(old, "tags", opts)}
     end
+  end
+
+  defp remote_peers(opts),
+    do: Keyword.get(opts, :nodes, [Node.self() | Node.list()]) -- [Node.self()]
+
+  # The peers that do not answer the capability probe for `feature` with true.
+  defp peers_without(_feature, [], _opts), do: []
+
+  defp peers_without(feature, peers, opts) do
+    multicall = Keyword.get(opts, :multicall, &default_multicall/4)
+
+    Enum.zip(peers, multicall.(peers, __MODULE__, :supports?, [feature]))
+    |> Enum.flat_map(fn
+      {_node, {:ok, true}} -> []
+      {node, _} -> [node]
+    end)
+  end
+
+  defp filter_notes(old_peers, filter, opts) do
+    Enum.map(old_peers, fn node ->
+      "#{node} runs an older version#{version_suffix(node, opts)} without the #{filter} filter; " <>
+        "its matches were filtered here and may be incomplete"
+    end)
   end
 
   defp row_tags(csv) when is_binary(csv),

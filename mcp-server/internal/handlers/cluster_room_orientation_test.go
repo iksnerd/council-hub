@@ -6,7 +6,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 )
 
 // peerRoomServer fakes the Phoenix fan-out: list_rooms answers with a room row,
@@ -54,7 +53,7 @@ func peerTranscript() map[string]any {
 func TestReadRoomPeerOwnedShowsPinAndLatestPerType(t *testing.T) {
 	var paths []string
 	srv := peerRoomServer(t, peerTranscript(), http.StatusOK, &paths)
-	reg := &Registry{HTTPClient: &http.Client{Timeout: 2 * time.Second}, PhoenixURL: srv.URL}
+	reg := missingRegistry(srv)
 
 	res, _, err := reg.handleReadRoomCluster(ReadRoomInput{RoomID: "peer-room", ClusterWide: "true"})
 	if err != nil {
@@ -80,7 +79,7 @@ func TestReadRoomPeerOwnedShowsPinAndLatestPerType(t *testing.T) {
 
 func TestReadRoomPeerOwnedFallsBackWhenTranscriptUnavailable(t *testing.T) {
 	srv := peerRoomServer(t, nil, http.StatusInternalServerError, nil)
-	reg := &Registry{HTTPClient: &http.Client{Timeout: 2 * time.Second}, PhoenixURL: srv.URL}
+	reg := missingRegistry(srv)
 
 	res, _, err := reg.handleReadRoomCluster(ReadRoomInput{RoomID: "peer-room", ClusterWide: "true"})
 	if err != nil {
@@ -100,7 +99,7 @@ func TestReadRoomPeerOwnedEmptyTranscriptSaysNoMessages(t *testing.T) {
 	tr["messages"] = []map[string]any{}
 	tr["pinned"] = nil
 	srv := peerRoomServer(t, tr, http.StatusOK, nil)
-	reg := &Registry{HTTPClient: &http.Client{Timeout: 2 * time.Second}, PhoenixURL: srv.URL}
+	reg := missingRegistry(srv)
 
 	res, _, _ := reg.handleReadRoomCluster(ReadRoomInput{RoomID: "peer-room", ClusterWide: "true"})
 	if !strings.Contains(resultText(res), "No messages yet") {

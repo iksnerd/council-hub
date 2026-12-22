@@ -1,11 +1,8 @@
 package handlers
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 )
@@ -32,38 +29,19 @@ type internalUpdateRoomResponse struct {
 
 // proxyUpdateRoom forwards one room's patch to the node that owns it.
 func (r *Registry) proxyUpdateRoom(owner, roomID string, patch UpdateRoomInput) (internalUpdateRoomResponse, error) {
-	url, err := r.peerMCPURL(owner, internalUpdatePath)
-	if err != nil {
-		return internalUpdateRoomResponse{}, err
-	}
 	patch.RoomID, patch.RoomIDs, patch.WhereProject = roomID, "", ""
-	reqBody, err := json.Marshal(patch)
+	resp, err := r.doPeer(owner, internalUpdatePath, patch)
 	if err != nil {
 		return internalUpdateRoomResponse{}, err
-	}
-	httpReq, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(reqBody))
-	if err != nil {
-		return internalUpdateRoomResponse{}, err
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set(clusterSecretHeader, r.ClusterSecret)
-
-	resp, err := r.HTTPClient.Do(httpReq)
-	if err != nil {
-		return internalUpdateRoomResponse{}, fmt.Errorf("proxy to %s: %w", owner, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
 		return internalUpdateRoomResponse{}, errPeerLacksEndpoint
 	}
-	if resp.StatusCode != http.StatusOK {
-		msg, _ := io.ReadAll(resp.Body)
-		return internalUpdateRoomResponse{}, fmt.Errorf("owner node %s returned %d: %s", owner, resp.StatusCode, strings.TrimSpace(string(msg)))
-	}
 	var out internalUpdateRoomResponse
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return internalUpdateRoomResponse{}, fmt.Errorf("decode owner response: %w", err)
+	if err := decodeOwner(resp, owner, &out); err != nil {
+		return internalUpdateRoomResponse{}, err
 	}
 	if out.Error != "" {
 		return internalUpdateRoomResponse{}, fmt.Errorf("owner node %s: %s", owner, out.Error)
@@ -107,38 +85,25 @@ func (r *Registry) forwardRoomPatch(owner, roomID string, patch UpdateRoomInput,
 // POST /api/internal/update_room.
 func (r *Registry) InternalUpdateRoomHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		if req.Method != http.MethodPost {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		if !r.clusterSecretOK(req) {
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return
-		}
 		var in internalUpdateRoomRequest
-		if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
-			http.Error(w, "bad request", http.StatusBadRequest)
+		if !r.decodeInternal(w, req, &in) {
 			return
-		}
-		writeJSON := func(v internalUpdateRoomResponse) {
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(v)
 		}
 		if in.RoomID == "" {
-			writeJSON(internalUpdateRoomResponse{Error: "room_id is required"})
+			writeJSON(w, internalUpdateRoomResponse{Error: "room_id is required"})
 			return
 		}
 		if _, err := r.Server.GetRoom(in.RoomID); err != nil {
-			writeJSON(internalUpdateRoomResponse{Error: fmt.Sprintf("room '%s' not found on owner node", in.RoomID)})
+			writeJSON(w, internalUpdateRoomResponse{Error: fmt.Sprintf("room '%s' not found on owner node", in.RoomID)})
 			return
 		}
 		if msg := validateRoomPatch(in); msg != "" {
-			writeJSON(internalUpdateRoomResponse{Error: msg})
+			writeJSON(w, internalUpdateRoomResponse{Error: msg})
 			return
 		}
 		args, overwrite, note := normalizeRoomPatch(in)
 		text, ok := r.applyRoomPatch(in.RoomID, args, overwrite, roomPatchFieldsLabel(args))
 		r.Server.Logger.Info("Cross-node room update applied", "room_id", in.RoomID, "ok", ok)
-		writeJSON(internalUpdateRoomResponse{RoomID: in.RoomID, OK: ok, Result: text, Note: strings.TrimSpace(note), State: r.roomStateBlock(in.RoomID)})
+		writeJSON(w, internalUpdateRoomResponse{RoomID: in.RoomID, OK: ok, Result: text, Note: strings.TrimSpace(note), State: r.roomStateBlock(in.RoomID)})
 	}
 }

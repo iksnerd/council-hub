@@ -48,77 +48,51 @@ defmodule CouncilHubUiWeb.ClusterController do
   end
 
   def search_messages(conn, params) do
-    cluster_params = %{
-      "query" => Map.get(params, "query", ""),
-      "author" => Map.get(params, "author", ""),
-      "message_type" => Map.get(params, "message_type", ""),
-      "tags" => Map.get(params, "tags", ""),
-      "room_id" => Map.get(params, "room_id", ""),
-      "room_ids" => Map.get(params, "room_ids", ""),
-      "project" => Map.get(params, "project", ""),
-      "since" => Map.get(params, "since", ""),
-      "until" => Map.get(params, "until", ""),
-      "work_item" => Map.get(params, "work_item", ""),
-      "limit" => Params.clamp_int(Map.get(params, "limit"), 20, max: 100)
-    }
+    cluster_params =
+      params
+      |> string_params(
+        ~w(query author message_type tags room_id room_ids project since until work_item)
+      )
+      |> Map.put("limit", Params.clamp_int(Map.get(params, "limit"), 20, max: 100))
 
     result = Cluster.search_messages(cluster_params)
 
-    json(conn, %{
-      results: Enum.map(result.results, &serialize_message/1),
-      warnings: result.warnings
-    })
+    json_results(conn, Enum.map(result.results, &serialize_message/1), result.warnings)
   end
 
   def list_rooms(conn, params) do
-    cluster_params = %{
-      "project" => Map.get(params, "project", ""),
-      "project_not_in" => Map.get(params, "project_not_in", ""),
-      "tag" => Map.get(params, "tag", ""),
-      "status" => Map.get(params, "status", ""),
-      "search" => Map.get(params, "search", ""),
-      "related_to" => Map.get(params, "related_to", ""),
-      "archived" => Map.get(params, "archived", ""),
-      "exclude_status" => Map.get(params, "exclude_status", ""),
-      "limit" => Params.clamp_int(Map.get(params, "limit"), 50, max: 100),
-      "offset" => Params.clamp_int(Map.get(params, "offset"), 0, min: 0)
-    }
+    cluster_params =
+      params
+      |> string_params(
+        ~w(project project_not_in tag status search related_to archived exclude_status)
+      )
+      |> Map.put("limit", Params.clamp_int(Map.get(params, "limit"), 50, max: 100))
+      |> Map.put("offset", Params.clamp_int(Map.get(params, "offset"), 0, min: 0))
 
     result = Cluster.list_rooms(cluster_params)
 
-    json(conn, %{
-      results: Enum.map(result.results, &serialize_room/1),
-      warnings: result.warnings
-    })
+    json_results(conn, Enum.map(result.results, &serialize_room/1), result.warnings)
   end
 
   def room_refs(conn, params) do
     cluster_params =
-      Map.new(
-        ~w(project project_not_in tag status search related_to archived),
-        &{&1, Map.get(params, &1, "")}
-      )
+      string_params(params, ~w(project project_not_in tag status search related_to archived))
 
     result = Cluster.list_room_refs(cluster_params)
 
-    json(conn, %{
-      results: Enum.map(result.results, &Map.take(&1, [:id, :status, :source_node])),
-      warnings: result.warnings
-    })
+    refs = Enum.map(result.results, &Map.take(&1, [:id, :status, :source_node]))
+    json_results(conn, refs, result.warnings)
   end
 
   def room_stats(conn, params) do
     room_id = Map.get(params, "room_id", "")
 
     if room_id == "" do
-      conn |> put_status(400) |> json(%{error: "room_id is required"})
+      reply_required(conn, "room_id")
     else
       result = Cluster.room_stats(room_id)
 
-      json(conn, %{
-        results: serialize_stats(result.results),
-        warnings: result.warnings
-      })
+      json_results(conn, serialize_stats(result.results), result.warnings)
     end
   end
 
@@ -126,24 +100,20 @@ defmodule CouncilHubUiWeb.ClusterController do
     room_id = Map.get(params, "room_id", "")
 
     if room_id == "" do
-      conn |> put_status(400) |> json(%{error: "room_id is required"})
+      reply_required(conn, "room_id")
     else
       result = Cluster.read_transcript(room_id)
 
       if result.results do
-        json(conn, %{
-          results: %{
-            room: serialize_room(result.results.room),
-            messages: Enum.map(result.results.messages, &serialize_message/1),
-            pinned: serialize_message_optional(result.results.pinned)
-          },
-          warnings: result.warnings
-        })
+        transcript = %{
+          room: serialize_room(result.results.room),
+          messages: Enum.map(result.results.messages, &serialize_message/1),
+          pinned: serialize_message_optional(result.results.pinned)
+        }
+
+        json_results(conn, transcript, result.warnings)
       else
-        json(conn, %{
-          results: nil,
-          warnings: result.warnings
-        })
+        json_results(conn, nil, result.warnings)
       end
     end
   end
@@ -152,7 +122,7 @@ defmodule CouncilHubUiWeb.ClusterController do
     room_id = Map.get(params, "room_id", "")
 
     if room_id == "" do
-      conn |> put_status(400) |> json(%{error: "room_id is required"})
+      reply_required(conn, "room_id")
     else
       result = Cluster.locate_room(room_id)
       json(conn, %{nodes: result.nodes, warnings: result.warnings})
@@ -188,35 +158,25 @@ defmodule CouncilHubUiWeb.ClusterController do
 
     result = Cluster.get_messages(cluster_params)
 
-    json(conn, %{
-      results: Enum.map(result.results, &serialize_message/1),
-      warnings: result.warnings
-    })
+    json_results(conn, Enum.map(result.results, &serialize_message/1), result.warnings)
   end
 
   def read_notebook(conn, params) do
     project = Map.get(params, "project", "")
 
     if project == "" do
-      conn |> put_status(400) |> json(%{error: "project is required"})
+      reply_required(conn, "project")
     else
-      cluster_params = %{
-        "project" => project,
-        "types" => Map.get(params, "types", ""),
-        "since" => Map.get(params, "since", ""),
-        "until" => Map.get(params, "until", ""),
-        "after_id" => Map.get(params, "after_id", ""),
+      cluster_params =
+        params
+        |> string_params(~w(project types since until after_id))
         # Notebook entries cap at 500 (vs 100 elsewhere) — a project timeline
         # legitimately spans more items than a search result page.
-        "limit" => Params.clamp_int(Map.get(params, "limit"), 100, max: 500)
-      }
+        |> Map.put("limit", Params.clamp_int(Map.get(params, "limit"), 100, max: 500))
 
       result = Cluster.read_notebook(cluster_params)
 
-      json(conn, %{
-        results: Enum.map(result.results, &serialize_notebook_entry/1),
-        warnings: result.warnings
-      })
+      json_results(conn, Enum.map(result.results, &serialize_notebook_entry/1), result.warnings)
     end
   end
 
@@ -224,50 +184,49 @@ defmodule CouncilHubUiWeb.ClusterController do
     author = Map.get(params, "author", "")
 
     if author == "" do
-      conn |> put_status(400) |> json(%{error: "author is required"})
+      reply_required(conn, "author")
     else
-      query = %{
-        "author" => author,
-        "project" => Map.get(params, "project", ""),
-        "limit" => Params.clamp_int(Map.get(params, "limit"), 20, max: 100)
-      }
+      query =
+        params
+        |> string_params(~w(author project))
+        |> Map.put("limit", Params.clamp_int(Map.get(params, "limit"), 20, max: 100))
 
       result =
         if Map.get(params, "unseen") in [true, "true"],
           do: Cluster.get_unseen_mentions(query),
           else: Cluster.get_mentions(query)
 
-      json(conn, %{
-        results:
-          Enum.map(result.results, fn m ->
-            %{
-              id: m.id,
-              room_id: m.room_id,
-              author: m.author,
-              content: m.content,
-              timestamp: format_datetime(m.timestamp),
-              source_node: Map.get(m, :source_node),
-              untracked: Map.get(m, :untracked, false)
-            }
-          end),
-        warnings: result.warnings
-      })
+      mentions =
+        Enum.map(result.results, fn m ->
+          %{
+            id: m.id,
+            room_id: m.room_id,
+            author: m.author,
+            content: m.content,
+            timestamp: format_datetime(m.timestamp),
+            source_node: Map.get(m, :source_node),
+            untracked: Map.get(m, :untracked, false)
+          }
+        end)
+
+      json_results(conn, mentions, result.warnings)
     end
   end
 
   def get_digest(conn, params) do
-    cluster_params = %{
-      "project" => Map.get(params, "project", ""),
-      "since" => Map.get(params, "since", "")
-    }
-
+    cluster_params = string_params(params, ~w(project since))
     result = Cluster.get_digest(cluster_params)
-
-    json(conn, %{
-      results: result.results,
-      warnings: result.warnings
-    })
+    json_results(conn, result.results, result.warnings)
   end
+
+  # The cluster fan-out takes every text param, "" when the request omits it.
+  defp string_params(params, keys), do: Map.new(keys, &{&1, Map.get(params, &1, "")})
+
+  defp json_results(conn, results, warnings),
+    do: json(conn, %{results: results, warnings: warnings})
+
+  defp reply_required(conn, name),
+    do: conn |> put_status(400) |> json(%{error: "#{name} is required"})
 
   defp serialize_notebook_entry(entry) do
     entry

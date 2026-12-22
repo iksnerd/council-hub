@@ -19,4 +19,8 @@ defmodule CouncilHubUi.MessageFilters do
   hit (search, the notebook timeline) rather than as a visible tombstone.
   """
   def live_messages(query), do: where(query, [m], m.revised == false and is_nil(m.retracted_at))
+
+  @doc "Applies an optional filter. An absent or empty value leaves the query as it is."
+  def filter_param(query, value, _apply_filter) when value in [nil, ""], do: query
+  def filter_param(query, value, apply_filter), do: apply_filter.(query, value)
 end
