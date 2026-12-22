@@ -138,11 +138,9 @@ func (s *Server) BulkSetVisibility(visibility string, roomIDs []string, project 
 		where = "project = ?"
 		args = append(args, project)
 	case len(roomIDs) > 0:
-		placeholders := strings.TrimRight(strings.Repeat("?,", len(roomIDs)), ",")
+		placeholders, idArgs := inClause(roomIDs)
 		where = "id IN (" + placeholders + ")"
-		for _, id := range roomIDs {
-			args = append(args, id)
-		}
+		args = append(args, idArgs...)
 	default:
 		return 0, fmt.Errorf("no target specified: set all=true, a project, or room_ids")
 	}

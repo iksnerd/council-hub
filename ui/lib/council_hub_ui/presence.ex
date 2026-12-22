@@ -34,10 +34,7 @@ defmodule CouncilHubUi.Presence do
     do: Application.get_env(:council_hub_ui, :presence_max_connections, @default_max_connections)
 
   @doc "Parses `COUNCIL_PRESENCE`: only off/0/false/no (any case) disable it."
-  def parse_enabled(nil), do: true
-
-  def parse_enabled(value) when is_binary(value),
-    do: String.downcase(String.trim(value)) not in ["off", "0", "false", "no"]
+  defdelegate parse_enabled(value), to: CouncilHubUi.Params, as: :switch_on?
 
   @doc "Number of tracked connections."
   def connection_count, do: map_size(list(@topic))

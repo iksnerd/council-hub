@@ -2,22 +2,11 @@ defmodule CouncilHubUiWeb.Plugs.MaybeForceSslTest do
   # Not async: toggles the global :force_ssl_enabled application env.
   use ExUnit.Case, async: false
   import Plug.Test
+  import CouncilHubUi.AppEnv
 
   alias CouncilHubUiWeb.Plugs.MaybeForceSsl
 
-  defp with_force_ssl(enabled, fun) do
-    previous = Application.get_env(:council_hub_ui, :force_ssl_enabled)
-    Application.put_env(:council_hub_ui, :force_ssl_enabled, enabled)
-
-    try do
-      fun.()
-    after
-      case previous do
-        nil -> Application.delete_env(:council_hub_ui, :force_ssl_enabled)
-        val -> Application.put_env(:council_hub_ui, :force_ssl_enabled, val)
-      end
-    end
-  end
+  defp with_force_ssl(enabled, fun), do: with_app_env(:force_ssl_enabled, enabled, fun)
 
   defp call(host) do
     conn(:get, "http://#{host}/some/path")

@@ -3,6 +3,7 @@ package council
 import (
 	"context"
 	"regexp"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -113,15 +114,6 @@ var (
 	StatusTags = []string{"resolved", "synthesis-complete"}
 )
 
-func inList(list []string, t string) bool {
-	for _, m := range list {
-		if t == m {
-			return true
-		}
-	}
-	return false
-}
-
 // StripManagedTags drops hub-managed tags from user-supplied comma-separated
 // tags and returns the cleaned CSV plus the tags it removed.
 func StripManagedTags(tags string) (string, []string) {
@@ -131,7 +123,7 @@ func StripManagedTags(tags string) (string, []string) {
 		if t == "" {
 			continue
 		}
-		if inList(LinterTags, t) || inList(StatusTags, t) {
+		if slices.Contains(LinterTags, t) || slices.Contains(StatusTags, t) {
 			removed = append(removed, t)
 		} else {
 			kept = append(kept, t)
@@ -145,7 +137,7 @@ func StripManagedTags(tags string) (string, []string) {
 func LinterTagsIn(tags string) []string {
 	var out []string
 	for _, t := range strings.Split(tags, ",") {
-		if t = strings.TrimSpace(t); inList(LinterTags, t) {
+		if t = strings.TrimSpace(t); slices.Contains(LinterTags, t) {
 			out = append(out, t)
 		}
 	}
@@ -220,6 +212,14 @@ func removeTag(tags, tag string) string {
 		}
 	}
 	return strings.Join(kept, ",")
+}
+
+// stripLinterTags removes every linter-owned tag from a comma-separated tag string.
+func stripLinterTags(tags string) string {
+	for _, t := range LinterTags {
+		tags = removeTag(tags, t)
+	}
+	return tags
 }
 
 // appendTag adds a tag to a comma-separated tag string if not already present.

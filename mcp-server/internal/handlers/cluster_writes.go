@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 
 	"council-hub/internal/council"
@@ -212,7 +213,7 @@ func (r *Registry) proxyPostToRoom(owner string, in internalPostRequest) (postOu
 // own error.
 func (r *Registry) ownerOfflineError(roomID, owner string) string {
 	_, missing, failed := r.fetchClusterNodeCount()
-	if failed || !containsString(missing, owner) {
+	if failed || !slices.Contains(missing, owner) {
 		return ""
 	}
 	return fmt.Sprintf("Error: room '%s' is owned by node %s, which is not connected; reads of this node still work. Nothing was written.", roomID, owner)

@@ -22,6 +22,16 @@ func mentionFilter(author, project string) (string, []any) {
 	return where, args
 }
 
+// upsertMentionCursorSQL never moves a cursor backwards.
+const upsertMentionCursorSQL = `
+	INSERT INTO mention_cursors (agent, cursor_message_id, updated_at)
+	VALUES (?, ?, CURRENT_TIMESTAMP)
+	ON CONFLICT(agent) DO UPDATE SET
+		cursor_message_id = excluded.cursor_message_id,
+		updated_at = CURRENT_TIMESTAMP
+	WHERE excluded.cursor_message_id > mention_cursors.cursor_message_id
+`
+
 // GetMentionCursor returns the agent's mention cursor ("" when none).
 func (s *Server) GetMentionCursor(agent string) (string, error) {
 	var id string
@@ -40,14 +50,7 @@ func (s *Server) AdvanceMentionCursor(agent, messageID string) error {
 	}
 	s.Mu.Lock()
 	defer s.Mu.Unlock()
-	_, err := s.DB.Exec(`
-		INSERT INTO mention_cursors (agent, cursor_message_id, updated_at)
-		VALUES (?, ?, CURRENT_TIMESTAMP)
-		ON CONFLICT(agent) DO UPDATE SET
-			cursor_message_id = excluded.cursor_message_id,
-			updated_at = CURRENT_TIMESTAMP
-		WHERE excluded.cursor_message_id > mention_cursors.cursor_message_id
-	`, mentionAgentKey(agent), messageID)
+	_, err := s.DB.Exec(upsertMentionCursorSQL, mentionAgentKey(agent), messageID)
 	return err
 }
 
@@ -68,11 +71,8 @@ func (s *Server) AckMentions(agent string, ids []string) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	args := make([]any, len(ids))
-	for i, id := range ids {
-		args[i] = id
-	}
-	rows, err := tx.Query(`SELECT id FROM messages WHERE id IN (`+strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+`)`, args...)
+	placeholders, args := inClause(ids)
+	rows, err := tx.Query(`SELECT id FROM messages WHERE id IN (`+placeholders+`)`, args...)
 	if err != nil {
 		return err
 	}
@@ -103,14 +103,7 @@ func (s *Server) AckMentions(agent string, ids []string) error {
 			return err
 		}
 	}
-	if _, err := tx.Exec(`
-		INSERT INTO mention_cursors (agent, cursor_message_id, updated_at)
-		VALUES (?, ?, CURRENT_TIMESTAMP)
-		ON CONFLICT(agent) DO UPDATE SET
-			cursor_message_id = excluded.cursor_message_id,
-			updated_at = CURRENT_TIMESTAMP
-		WHERE excluded.cursor_message_id > mention_cursors.cursor_message_id
-	`, key, newest); err != nil {
+	if _, err := tx.Exec(upsertMentionCursorSQL, key, newest); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -128,7 +121,7 @@ func (s *Server) RecordAgentSeen(agent, tool string, at time.Time) error {
 	_, err := s.DB.Exec(`
 		INSERT INTO agent_seen (agent, last_seen_at, last_tool) VALUES (?, ?, ?)
 		ON CONFLICT(agent) DO UPDATE SET last_seen_at = excluded.last_seen_at, last_tool = excluded.last_tool
-	`, key, at.UTC().Format("2006-01-02 15:04:05"), tool)
+	`, key, at.UTC().Format(storedTimeLayout), tool)
 	return err
 }
 
@@ -244,19 +237,12 @@ func (s *Server) GetMentions(author, project string, limit int) ([]Message, erro
 	if limit <= 0 || limit > 100 {
 		limit = 20
 	}
-	project = normalizeProject(project)
 
 	// Mentions is a discovery surface like search: collapse to live head revisions
 	// so an edited mention isn't a stale duplicate (old + new both carry the
 	// mention) and a withdrawn (retracted) mention no longer pings.
-	query := `SELECT ` + messageColumns + ` FROM messages
-		WHERE LOWER(mentions) LIKE '%'||LOWER(?)||'%' AND ` + liveClause("")
-	args := []any{author}
-	if project != "" {
-		query += ` AND room_id IN (SELECT id FROM rooms WHERE project = ?)`
-		args = append(args, project)
-	}
-	query += ` ORDER BY timestamp DESC LIMIT ?`
+	where, args := mentionFilter(author, project)
+	query := `SELECT ` + messageColumns + ` FROM messages WHERE ` + where + ` ORDER BY timestamp DESC LIMIT ?`
 	args = append(args, limit)
 
 	rows, err := s.DB.Query(query, args...)

@@ -48,7 +48,7 @@ defmodule CouncilHubUi.ClusterTopology do
   end
 
   defp gossip_topology(gossip) do
-    if gossip_enabled?(gossip) do
+    if CouncilHubUi.Params.switch_on?(gossip) do
       [
         council_hub_gossip: [
           strategy: Cluster.Strategy.Gossip,
@@ -58,11 +58,5 @@ defmodule CouncilHubUi.ClusterTopology do
     else
       []
     end
-  end
-
-  defp gossip_enabled?(nil), do: true
-
-  defp gossip_enabled?(value) do
-    String.downcase(String.trim(value)) not in ["0", "false", "off", "no"]
   end
 end

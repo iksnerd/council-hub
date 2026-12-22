@@ -106,7 +106,7 @@ func (s *Server) ArchiveRoom(roomID string) (string, error) {
 		return "", fmt.Errorf("failed to write archive: %w", err)
 	}
 
-	cleanTags := removeTag(removeTag(removeTag(removeTag(removeTag(removeTag(room.Tags, "needs-synthesis"), "stale"), "stale-pin"), "stale-plan"), "unpinned-synthesis"), "incoherent")
+	cleanTags := stripLinterTags(room.Tags)
 	s.Mu.Lock()
 	_, err = s.DB.Exec(`UPDATE rooms SET status = 'resolved', tags = ?, archived_at = CURRENT_TIMESTAMP WHERE id = ?`, cleanTags, roomID)
 	s.Mu.Unlock()

@@ -26,7 +26,7 @@ func NormalizeTimestamp(s string, endOfDay bool) string {
 		}
 	}
 	sp := strings.ReplaceAll(s, "T", " ")
-	for _, layout := range []string{"2006-01-02 15:04:05.999999999", "2006-01-02 15:04:05", "2006-01-02 15:04"} {
+	for _, layout := range []string{"2006-01-02 15:04:05.999999999", storedTimeLayout, "2006-01-02 15:04"} {
 		if t, err := time.Parse(layout, sp); err == nil {
 			return t.Format(storedTimeLayout)
 		}

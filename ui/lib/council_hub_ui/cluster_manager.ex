@@ -65,7 +65,7 @@ defmodule CouncilHubUi.ClusterManager do
   use GenServer
   require Logger
 
-  alias CouncilHubUi.{NodeIdentity, SeedDoctor}
+  alias CouncilHubUi.{NodeIdentity, Params, SeedDoctor}
 
   # name@host — host may be an IP, hostname, or Tailscale MagicDNS name.
   @node_re ~r/^[^@\s]+@[^@\s]+$/
@@ -397,7 +397,7 @@ defmodule CouncilHubUi.ClusterManager do
       state.seeds in [nil, ""] ->
         state
 
-      seed_probe_cooling_down?(state) ->
+      cooling_down?(state.last_seed_probe, state.seed_probe_interval) ->
         state
 
       true ->
@@ -418,7 +418,7 @@ defmodule CouncilHubUi.ClusterManager do
   # outbound link while its own published address is dead, in which case no
   # *new* peer can ever reach it. Same unlinked-Task and cooldown discipline.
   defp maybe_probe_advertised(state) do
-    if advertised_cooling_down?(state) do
+    if cooling_down?(state.last_advertised_probe, state.seed_probe_interval) do
       state
     else
       manager = self()
@@ -430,11 +430,6 @@ defmodule CouncilHubUi.ClusterManager do
     end
   end
 
-  defp advertised_cooling_down?(%{last_advertised_probe: nil}), do: false
-
-  defp advertised_cooling_down?(state),
-    do: monotonic_ms() - state.last_advertised_probe < state.seed_probe_interval
-
   # A rejection stays relevant for a few minutes: the peer retries about every
   # reconnect tick, so a fixed cookie stops refreshing it and it ages out.
   @cookie_rejection_ttl :timer.minutes(5)
@@ -444,11 +439,6 @@ defmodule CouncilHubUi.ClusterManager do
 
     for {host, at} <- state.cookie_rejections, now - at < @cookie_rejection_ttl, do: host
   end
-
-  defp seed_probe_cooling_down?(%{last_seed_probe: nil}), do: false
-
-  defp seed_probe_cooling_down?(state),
-    do: monotonic_ms() - state.last_seed_probe < state.seed_probe_interval
 
   # Re-checks address drift every tick; attempts a self-heal rebind when
   # drifted and not cooling down from a prior attempt. Always returns state
@@ -466,7 +456,7 @@ defmodule CouncilHubUi.ClusterManager do
         # attempting — and logging — a guaranteed failure every tick.
         warn_self_heal_unavailable(state, status)
 
-      cooling_down?(state.last_rebind_attempt) ->
+      cooling_down?(state.last_rebind_attempt, @rebind_cooldown) ->
         %{state | ip_status: status}
 
       true ->
@@ -515,8 +505,10 @@ defmodule CouncilHubUi.ClusterManager do
     %{state | ip_status: status, self_heal_warned?: true}
   end
 
-  defp cooling_down?(nil), do: false
-  defp cooling_down?(last_attempt_ms), do: monotonic_ms() - last_attempt_ms < @rebind_cooldown
+  defp cooling_down?(nil, _cooldown_ms), do: false
+
+  defp cooling_down?(last_attempt_ms, cooldown_ms),
+    do: monotonic_ms() - last_attempt_ms < cooldown_ms
 
   defp monotonic_ms, do: System.monotonic_time(:millisecond)
 
@@ -535,8 +527,7 @@ defmodule CouncilHubUi.ClusterManager do
   # they aren't connectable node names and are handled by libcluster/Go discovery).
   defp read_seed_nodes do
     System.get_env("COUNCIL_SEEDS", "")
-    |> String.split(",", trim: true)
-    |> Enum.map(&String.trim/1)
+    |> Params.split_csv()
     |> Enum.filter(&Regex.match?(@node_re, &1))
     |> MapSet.new()
   end

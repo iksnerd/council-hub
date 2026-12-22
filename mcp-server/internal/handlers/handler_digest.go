@@ -171,7 +171,7 @@ func digestHasTag(tags, tag string) bool {
 // handleGetDigest returns a project activity digest in JSON format.
 func (r *Registry) handleGetDigest(ctx context.Context, req *mcp.CallToolRequest, args DigestInput) (*mcp.CallToolResult, ToolOutput, error) {
 	if args.Since == "" && args.UnreadOnly != "true" {
-		args.Since = time.Now().Add(-24 * time.Hour).UTC().Format("2006-01-02T15:04:05")
+		args.Since = time.Now().Add(-24 * time.Hour).UTC().Format(wireTimeLayout)
 	}
 	if ok, res, out, err := r.routeClusterRead(args.ClusterWide, args.UnreadOnly != "true", // cursors are node-local
 		func() (*mcp.CallToolResult, ToolOutput, error) { return r.handleGetDigestCluster(args) },
@@ -195,7 +195,7 @@ func (r *Registry) handleGetDigest(ctx context.Context, req *mcp.CallToolRequest
 		}
 
 		// Look back 30 days to catch all rooms, then filter by cursor.
-		allDigest, err := r.Server.GetDigest(args.Project, time.Now().Add(-30*24*time.Hour).UTC().Format("2006-01-02T15:04:05"))
+		allDigest, err := r.Server.GetDigest(args.Project, time.Now().Add(-30*24*time.Hour).UTC().Format(wireTimeLayout))
 		if err != nil {
 			r.Server.Logger.Error("Failed to get digest for unread_only", "error", err)
 			return msg(fmt.Sprintf("Error: %s", err.Error()))

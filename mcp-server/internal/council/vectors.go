@@ -56,15 +56,10 @@ func (s *Server) deleteVectorsLocked(table string, ids []string) {
 		idCol = "room_id"
 	}
 
-	placeholders := make([]string, len(ids))
-	args := make([]any, len(ids))
-	for i, id := range ids {
-		placeholders[i] = "?"
-		args[i] = id
-	}
+	placeholders, args := inClause(ids)
 
 	_, _ = s.DB.Exec(
-		fmt.Sprintf(`DELETE FROM %s WHERE %s IN (%s)`, table, idCol, strings.Join(placeholders, ",")),
+		fmt.Sprintf(`DELETE FROM %s WHERE %s IN (%s)`, table, idCol, placeholders),
 		args...,
 	)
 }
@@ -120,47 +115,17 @@ func (s *Server) SearchMessagesSemantic(query string, roomID, project, author, m
 	}
 
 	// Second: fetch full messages with filters applied
-	placeholders := make([]string, len(candidateIDs))
-	args := make([]any, len(candidateIDs))
-	for i, id := range candidateIDs {
-		placeholders[i] = "?"
-		args[i] = id
-	}
+	placeholders, args := inClause(candidateIDs)
 
 	// Surface only current, live nodes: head revisions, never retracted tombstones.
-	where := fmt.Sprintf(`WHERE m.id IN (%s) AND `+liveClause("m"), strings.Join(placeholders, ","))
+	where := fmt.Sprintf(`WHERE m.id IN (%s) AND `+liveClause("m"), placeholders)
 
-	if roomID != "" {
-		parts := strings.Split(roomID, ",")
-		if len(parts) == 1 {
-			where += ` AND m.room_id = ?`
-			args = append(args, strings.TrimSpace(parts[0]))
-		} else {
-			rPlaceholders := make([]string, 0, len(parts))
-			for _, p := range parts {
-				p = strings.TrimSpace(p)
-				if p != "" {
-					rPlaceholders = append(rPlaceholders, "?")
-					args = append(args, p)
-				}
-			}
-			if len(rPlaceholders) > 0 {
-				where += ` AND m.room_id IN (` + strings.Join(rPlaceholders, ",") + `)`
-			}
-		}
-	}
-	if author != "" {
-		where += ` AND m.author = ?`
-		args = append(args, author)
-	}
-	if messageType != "" {
-		where += ` AND m.message_type = ?`
-		args = append(args, messageType)
-	}
-	if c, a := tagsClause("m", tags); c != "" {
-		where += c
-		args = append(args, a...)
-	}
+	roomSQL, roomArgs := roomFilterClause(roomID)
+	where += roomSQL
+	args = append(args, roomArgs...)
+	fieldSQL, fieldArgs := authorTypeTagsClause(author, messageType, tags)
+	where += fieldSQL
+	args = append(args, fieldArgs...)
 
 	// A subquery rather than a JOIN: messageColumns is unqualified, and rooms also
 	// has an `id` column, so joining made every project-filtered search fail with
@@ -169,15 +134,9 @@ func (s *Server) SearchMessagesSemantic(query string, roomID, project, author, m
 		where += ` AND m.room_id IN (SELECT id FROM rooms WHERE project = ?)`
 		args = append(args, normalizeProject(project))
 	}
-	since, until = NormalizeTimestamp(since, false), NormalizeTimestamp(until, true)
-	if since != "" {
-		where += ` AND m.timestamp >= ?`
-		args = append(args, since)
-	}
-	if until != "" {
-		where += ` AND m.timestamp <= ?`
-		args = append(args, until)
-	}
+	timeSQL, timeArgs := timeRangeClause(since, until)
+	where += timeSQL
+	args = append(args, timeArgs...)
 
 	q := fmt.Sprintf(`SELECT %s FROM messages m %s`, messageColumns, where)
 	rows, err := s.DB.Query(q, args...)

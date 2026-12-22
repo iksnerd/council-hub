@@ -4,12 +4,7 @@
   <div class="max-w-3xl mx-auto">
     <%!-- Header --%>
     <div class="flex items-center gap-3 mb-6">
-      <.link
-        navigate={~p"/"}
-        class="text-[11px] font-mono text-[var(--ch-text-lo)] hover:text-[var(--ch-text-hi)] border border-[var(--ch-border)] rounded px-2 py-1"
-      >
-        ← dashboard
-      </.link>
+      <.dashboard_link />
       <h1 class="text-[13px] font-semibold text-[var(--ch-text-hi)] tracking-widest uppercase">
         {if @notebook, do: "Notebook", else: "Timeline"}
       </h1>
@@ -215,30 +210,7 @@
                     class="bg-[var(--ch-surface)] border-l-2 border border-[var(--ch-border)] rounded-lg p-3"
                   >
                     <div class="flex items-center gap-2 mb-1.5 flex-wrap">
-                      <span class="text-[10px] font-mono text-[var(--ch-text-xs)]">
-                        {format_date(entry.timestamp)}
-                      </span>
-                      <.link
-                        navigate={~p"/rooms/#{entry.room_id}"}
-                        class="text-[10px] font-mono text-[var(--ch-text-lo)] hover:text-[var(--ch-text-hi)] underline decoration-dotted"
-                      >
-                        {entry.room_id}
-                      </.link>
-                      <span
-                        class="text-[11px] font-medium"
-                        style={"color: #{author_hex(entry.author)}"}
-                      >
-                        {entry.author}
-                      </span>
-                      <span class={[
-                        "px-1.5 py-px rounded text-[10px] font-mono",
-                        type_color(entry.message_type)
-                      ]}>
-                        {entry.message_type}
-                      </span>
-                      <%= if entry.pinned do %>
-                        <span title="Pinned">📌</span>
-                      <% end %>
+                      <.entry_byline entry={entry} at={format_date(entry.timestamp)} />
                       <.retracted_badge
                         :if={Map.get(entry, :retracted_at) != nil}
                         retracted_by={Map.get(entry, :retracted_by, "")}
@@ -345,30 +317,7 @@
                   class="bg-[var(--ch-surface)] border border-[var(--ch-border)] rounded-lg p-3"
                 >
                   <div class="flex items-center gap-2 mb-1.5 flex-wrap">
-                    <span class="text-[10px] font-mono text-[var(--ch-text-xs)]">
-                      {format_timestamp(entry.timestamp)}
-                    </span>
-                    <.link
-                      navigate={~p"/rooms/#{entry.room_id}"}
-                      class="text-[10px] font-mono text-[var(--ch-text-lo)] hover:text-[var(--ch-text-hi)] underline decoration-dotted"
-                    >
-                      {entry.room_id}
-                    </.link>
-                    <span
-                      class="text-[11px] font-medium"
-                      style={"color: #{author_hex(entry.author)}"}
-                    >
-                      {entry.author}
-                    </span>
-                    <span class={[
-                      "px-1.5 py-px rounded text-[10px] font-mono",
-                      type_color(entry.message_type)
-                    ]}>
-                      {entry.message_type}
-                    </span>
-                    <%= if entry.pinned do %>
-                      <span title="Pinned">📌</span>
-                    <% end %>
+                    <.entry_byline entry={entry} at={format_timestamp(entry.timestamp)} />
                     <span class="text-[9px] font-mono text-[var(--ch-text-xs)] ml-auto">
                       #{String.slice(entry.id, 0, 8)}
                     </span>

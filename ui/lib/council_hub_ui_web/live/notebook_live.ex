@@ -29,7 +29,7 @@ defmodule CouncilHubUiWeb.NotebookLive do
 
   @refresh_interval 5_000
   @all_types ~w(decision plan action synthesis note critique review draft thought message)
-  @default_types ~w(decision plan action synthesis note)
+  @default_types CouncilHubUi.CouncilNotebook.default_types()
 
   @impl true
   def mount(_params, _session, socket) do
@@ -270,6 +270,34 @@ defmodule CouncilHubUiWeb.NotebookLive do
       >
         ⚠ referenced room {String.slice(@entry.ref_id, 0, 12)} not found — deleted, or it lives on another cluster node
       </div>
+    <% end %>
+    """
+  end
+
+  # Who said it, where and when: the head of a message entry, shared by the
+  # timeline and the curated outline.
+  attr :entry, :map, required: true
+  attr :at, :string, required: true
+
+  defp entry_byline(assigns) do
+    ~H"""
+    <span class="text-[10px] font-mono text-[var(--ch-text-xs)]">
+      {@at}
+    </span>
+    <.link
+      navigate={~p"/rooms/#{@entry.room_id}"}
+      class="text-[10px] font-mono text-[var(--ch-text-lo)] hover:text-[var(--ch-text-hi)] underline decoration-dotted"
+    >
+      {@entry.room_id}
+    </.link>
+    <span class="text-[11px] font-medium" style={"color: #{author_hex(@entry.author)}"}>
+      {@entry.author}
+    </span>
+    <span class={["px-1.5 py-px rounded text-[10px] font-mono", type_color(@entry.message_type)]}>
+      {@entry.message_type}
+    </span>
+    <%= if @entry.pinned do %>
+      <span title="Pinned">📌</span>
     <% end %>
     """
   end

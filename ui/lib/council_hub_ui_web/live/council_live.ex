@@ -36,15 +36,10 @@ defmodule CouncilHubUiWeb.CouncilLive do
 
     {:ok,
      socket
+     |> assign(Polling.load_aggregates(db_connected))
      |> assign(
        rooms: rooms,
        rooms_by_project: Polling.group_rooms_by_project(rooms),
-       room_counts: Polling.safe_room_counts(db_connected),
-       participant_counts: Polling.safe_participant_counts(db_connected),
-       latest_ids: Polling.safe_latest_ids(db_connected),
-       synthesis_flags: Polling.safe_synthesis_flags(db_connected),
-       type_counts: Polling.safe_type_counts(db_connected),
-       time_ranges: Polling.safe_time_ranges(db_connected),
        active_room: nil,
        active_room_participants: [],
        last_msg_id: "",
@@ -465,12 +460,7 @@ defmodule CouncilHubUiWeb.CouncilLive do
   def handle_event("save_tags", %{"tags" => tags}, socket) do
     room_id = socket.assigns.active_room.id
 
-    normalized =
-      tags
-      |> String.split(",")
-      |> Enum.map(&String.trim/1)
-      |> Enum.reject(&(&1 == ""))
-      |> Enum.join(",")
+    normalized = tags |> CouncilHubUi.Params.split_csv() |> Enum.join(",")
 
     case CouncilHubUi.McpClient.update_room_tags(room_id, normalized) do
       :ok ->

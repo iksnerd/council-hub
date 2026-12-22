@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -12,6 +13,8 @@ import (
 	"testing"
 
 	"council-hub/internal/council"
+	"council-hub/internal/handlers"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // stubEmbedder returns a fixed vector for any input — enough to make
@@ -382,5 +385,40 @@ func TestHealthHandlerOmitsCookieIsDefaultWithoutPhoenix(t *testing.T) {
 	}
 	if _, ok := body["cookie_is_default"]; ok {
 		t.Fatalf("cookie_is_default is unknown without Phoenix, got body: %+v", body)
+	}
+}
+
+func TestLoggingMiddlewareLogsToolNameOnly(t *testing.T) {
+	cs := testServer(t)
+	reg := &handlers.Registry{Server: cs}
+	reg.RegisterTools()
+	t.Cleanup(reg.StopUsage)
+
+	var logs bytes.Buffer
+	cs.MCP.AddReceivingMiddleware(loggingMiddleware(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))))
+
+	ctx := context.Background()
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	serverSession, err := cs.MCP.Connect(ctx, serverTransport, nil)
+	if err != nil {
+		t.Fatalf("server connect: %v", err)
+	}
+	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "0.0.1"}, nil)
+	session, err := client.Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatalf("client connect: %v", err)
+	}
+	if _, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_rooms", Arguments: map[string]any{"project": "argument-marker"}}); err != nil {
+		t.Fatalf("list_rooms: %v", err)
+	}
+	// Closing both ends waits for the handlers, so the buffer is safe to read.
+	_ = session.Close()
+	_ = serverSession.Wait()
+
+	if !strings.Contains(logs.String(), "tool=list_rooms") {
+		t.Errorf("tool name not logged:\n%s", logs.String())
+	}
+	if strings.Contains(logs.String(), "argument-marker") {
+		t.Errorf("tool arguments logged:\n%s", logs.String())
 	}
 }

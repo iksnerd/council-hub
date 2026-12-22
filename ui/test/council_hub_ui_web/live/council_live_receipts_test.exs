@@ -9,9 +9,7 @@ defmodule CouncilHubUiWeb.CouncilLiveReceiptsTest do
   defp sql(q), do: Ecto.Adapters.SQL.query!(Repo, q, [])
 
   test "a receipt written after the room is open flips a chip from pending to seen", %{conn: conn} do
-    sql(
-      "CREATE TABLE IF NOT EXISTS mention_acks (agent TEXT NOT NULL, message_id TEXT NOT NULL, acked_at DATETIME DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (agent, message_id))"
-    )
+    create_mention_acks_table()
 
     room = create_room(%{id: "rc-live-room"})
     msg = create_message(%{room_id: room.id, content: "ping", mentions: "claude"})
@@ -27,9 +25,7 @@ defmodule CouncilHubUiWeb.CouncilLiveReceiptsTest do
   end
 
   test "the Agents panel shows agents from agent_seen on the dashboard", %{conn: conn} do
-    sql(
-      "CREATE TABLE IF NOT EXISTS agent_seen (agent TEXT PRIMARY KEY, last_seen_at DATETIME DEFAULT CURRENT_TIMESTAMP, last_tool TEXT DEFAULT '')"
-    )
+    create_agent_seen_table()
 
     now = NaiveDateTime.utc_now() |> NaiveDateTime.to_string() |> String.slice(0, 19)
     sql("INSERT OR REPLACE INTO agent_seen VALUES ('panel-agent', '#{now}', 'read_room')")

@@ -139,11 +139,7 @@ defmodule CouncilHubUi.CouncilRooms do
 
     base =
       filter_param(base, Map.get(params, "project_not_in"), fn query, value ->
-        projects =
-          value
-          |> String.split(",", trim: true)
-          |> Enum.map(&String.trim/1)
-          |> Enum.reject(&(&1 == ""))
+        projects = Params.split_csv(value)
 
         if projects == [] do
           query

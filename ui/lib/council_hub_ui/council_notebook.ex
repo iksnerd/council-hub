@@ -249,10 +249,7 @@ defmodule CouncilHubUi.CouncilNotebook do
   defp parse_types(nil), do: @default_types
 
   defp parse_types(csv) when is_binary(csv) do
-    case csv
-         |> String.split(",", trim: true)
-         |> Enum.map(&String.trim/1)
-         |> Enum.reject(&(&1 == "")) do
+    case Params.split_csv(csv) do
       [] -> @default_types
       types -> types
     end

@@ -54,9 +54,7 @@ defmodule CouncilHubUi.BulkStats do
         group_by: [m.room_id, m.message_type],
         select: {m.room_id, m.message_type, count(m.id)}
     )
-    |> Enum.reduce(%{}, fn {room_id, type, count}, acc ->
-      Map.update(acc, room_id, %{type => count}, &Map.put(&1, type, count))
-    end)
+    |> group_type_counts()
   end
 
   @doc "Returns %{room_id => %{type => count}} for ALL message types in a single batch query."
@@ -67,9 +65,7 @@ defmodule CouncilHubUi.BulkStats do
         group_by: [m.room_id, m.message_type],
         select: {m.room_id, m.message_type, count(m.id)}
     )
-    |> Enum.reduce(%{}, fn {room_id, type, count}, acc ->
-      Map.update(acc, room_id, %{type => count}, &Map.put(&1, type, count))
-    end)
+    |> group_type_counts()
   end
 
   @doc "Returns %{room_id => {first_timestamp, last_timestamp}} for all rooms."
@@ -80,6 +76,12 @@ defmodule CouncilHubUi.BulkStats do
         select: {m.room_id, min(m.timestamp), max(m.timestamp)}
     )
     |> Map.new(fn {room_id, first, last} -> {room_id, {first, last}} end)
+  end
+
+  defp group_type_counts(rows) do
+    Enum.reduce(rows, %{}, fn {room_id, type, count}, acc ->
+      Map.update(acc, room_id, %{type => count}, &Map.put(&1, type, count))
+    end)
   end
 
   @doc "Returns the latest updated_at across all rooms, for change detection."

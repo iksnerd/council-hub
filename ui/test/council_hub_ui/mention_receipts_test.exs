@@ -7,13 +7,8 @@ defmodule CouncilHubUi.MentionReceiptsTest do
   defp sql(q), do: Ecto.Adapters.SQL.query!(Repo, q, [])
 
   defp create_tables do
-    sql(
-      "CREATE TABLE IF NOT EXISTS mention_acks (agent TEXT NOT NULL, message_id TEXT NOT NULL, acked_at DATETIME DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (agent, message_id))"
-    )
-
-    sql(
-      "CREATE TABLE IF NOT EXISTS agent_seen (agent TEXT PRIMARY KEY, last_seen_at DATETIME DEFAULT CURRENT_TIMESTAMP, last_tool TEXT DEFAULT '')"
-    )
+    create_mention_acks_table()
+    create_agent_seen_table()
   end
 
   describe "MentionReceipts" do
