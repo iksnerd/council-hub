@@ -456,12 +456,7 @@ func (r *Registry) getOrCreateRoom(ctx context.Context, req *mcp.CallToolRequest
 		}
 	}
 
-	limit := 5
-	if args.LastN != "" {
-		if _, err := fmt.Sscanf(args.LastN, "%d", &limit); err != nil {
-			limit = 5
-		}
-	}
+	limit := intParam(args.LastN, 5)
 	if limit <= 0 {
 		limit = 5
 	}
@@ -950,8 +945,7 @@ func (r *Registry) handleReadRoom(ctx context.Context, req *mcp.CallToolRequest,
 	// read_transcript(mode=summary) view) so the call shows the room, not just its
 	// header. (The bare-header behaviour read like a no-op and cost a round-trip.)
 	if args.IncludeLastN != "" {
-		lastN := 0
-		_, _ = fmt.Sscanf(args.IncludeLastN, "%d", &lastN)
+		lastN := intParam(args.IncludeLastN, 0)
 		if lastN > 50 {
 			lastN = 50
 		}
@@ -971,12 +965,7 @@ func (r *Registry) handleReadRoom(ctx context.Context, req *mcp.CallToolRequest,
 
 	// Append related room summaries if requested
 	if args.IncludeRelatedSummaries == "true" && room.RelatedRooms != "" {
-		relatedIDs := strings.Split(room.RelatedRooms, ",")
-		for _, rid := range relatedIDs {
-			rid = strings.TrimSpace(rid)
-			if rid == "" {
-				continue
-			}
+		for _, rid := range splitIDList(room.RelatedRooms) {
 			relRoom, err := r.Server.GetRoom(rid)
 			if err != nil {
 				fmt.Fprintf(&b, "\n---\n**%s** — (not found)\n", rid)

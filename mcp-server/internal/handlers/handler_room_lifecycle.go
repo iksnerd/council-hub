@@ -152,13 +152,8 @@ func (r *Registry) handleBulkStatusUpdate(ctx context.Context, req *mcp.CallTool
 		}
 	}
 
-	parts := strings.Split(args.RoomIDs, ",")
 	var updated, notFound, archived, failed []string
-	for _, p := range parts {
-		roomID := strings.TrimSpace(p)
-		if roomID == "" {
-			continue
-		}
+	for _, roomID := range splitIDList(args.RoomIDs) {
 		// Validate existence before posting — messages carries no FK on room_id, so
 		// posting first (the old order) left an orphan message row for any nonexistent
 		// room ID instead of just reporting it not found.
@@ -299,12 +294,7 @@ func (r *Registry) handleBulkVisibility(ctx context.Context, req *mcp.CallToolRe
 	all := strings.EqualFold(strings.TrimSpace(args.All), "true")
 	project := strings.TrimSpace(args.Project)
 
-	var roomIDs []string
-	for _, p := range strings.Split(args.RoomIDs, ",") {
-		if id := strings.TrimSpace(p); id != "" {
-			roomIDs = append(roomIDs, id)
-		}
-	}
+	roomIDs := splitIDList(args.RoomIDs)
 
 	// Exactly one targeting mode.
 	targets := 0

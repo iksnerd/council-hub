@@ -96,12 +96,7 @@ func (r *Registry) handleReadTranscript(ctx context.Context, req *mcp.CallToolRe
 		if roomErr == nil && room.RelatedRooms != "" {
 			var related strings.Builder
 			related.WriteString(toolResultText(result))
-			relatedIDs := strings.Split(room.RelatedRooms, ",")
-			for _, rid := range relatedIDs {
-				rid = strings.TrimSpace(rid)
-				if rid == "" {
-					continue
-				}
+			for _, rid := range splitIDList(room.RelatedRooms) {
 				related.WriteString("\n---\n\n")
 				summaryArgs := ReadTranscriptInput{
 					RoomID: rid,

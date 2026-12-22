@@ -203,15 +203,8 @@ func (s *Server) GetRevisionHistory(messageID string) ([]Message, error) {
 	}
 	defer func() { _ = rows.Close() }()
 
-	var chain []Message
-	for rows.Next() {
-		m, err := scanMessage(rows)
-		if err != nil {
-			return nil, err
-		}
-		chain = append(chain, m)
-	}
-	if err := rows.Err(); err != nil {
+	chain, err := scanMessages(rows)
+	if err != nil {
 		return nil, err
 	}
 	// The head read can race a concurrent purge and leave the chain empty even
@@ -235,15 +228,7 @@ func (s *Server) GetMessagesFromIDInclusive(roomID, fromID string) ([]Message, e
 	}
 	defer func() { _ = rows.Close() }()
 
-	var msgs []Message
-	for rows.Next() {
-		m, err := scanMessage(rows)
-		if err != nil {
-			return nil, err
-		}
-		msgs = append(msgs, m)
-	}
-	return msgs, rows.Err()
+	return scanMessages(rows)
 }
 
 func (s *Server) GetPinnedMessage(roomID string) (*Message, error) {
@@ -279,15 +264,7 @@ func (s *Server) GetMessagesByIDs(ids []string) ([]Message, error) {
 	}
 	defer func() { _ = rows.Close() }()
 
-	var msgs []Message
-	for rows.Next() {
-		m, err := scanMessage(rows)
-		if err != nil {
-			return nil, err
-		}
-		msgs = append(msgs, m)
-	}
-	return msgs, rows.Err()
+	return scanMessages(rows)
 }
 
 func (s *Server) GetRecentMessages(roomID string, limit int) ([]Message, error) {
@@ -312,15 +289,8 @@ func (s *Server) GetRecentMessages(roomID string, limit int) ([]Message, error) 
 	}
 	defer func() { _ = rows.Close() }()
 
-	var msgs []Message
-	for rows.Next() {
-		m, err := scanMessage(rows)
-		if err != nil {
-			return nil, err
-		}
-		msgs = append(msgs, m)
-	}
-	if err := rows.Err(); err != nil {
+	msgs, err := scanMessages(rows)
+	if err != nil {
 		return nil, err
 	}
 
@@ -359,14 +329,8 @@ func (s *Server) GetMessagesPage(roomID, afterID, beforeID string, limit int) (m
 		return nil, false, err
 	}
 	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		m, err := scanMessage(rows)
-		if err != nil {
-			return nil, false, err
-		}
-		msgs = append(msgs, m)
-	}
-	if err := rows.Err(); err != nil {
+	msgs, err = scanMessages(rows)
+	if err != nil {
 		return nil, false, err
 	}
 	if len(msgs) > limit {
@@ -395,15 +359,7 @@ func (s *Server) GetMessagesAfterID(roomID string, afterID string) ([]Message, e
 	}
 	defer func() { _ = rows.Close() }()
 
-	var msgs []Message
-	for rows.Next() {
-		m, err := scanMessage(rows)
-		if err != nil {
-			return nil, err
-		}
-		msgs = append(msgs, m)
-	}
-	return msgs, rows.Err()
+	return scanMessages(rows)
 }
 
 // RoomHasLiveSynthesis reports whether the room has a synthesis that is a head
@@ -436,15 +392,7 @@ func (s *Server) GetLatestPerType(roomID string) ([]Message, error) {
 	}
 	defer func() { _ = rows.Close() }()
 
-	var msgs []Message
-	for rows.Next() {
-		m, err := scanMessage(rows)
-		if err != nil {
-			return nil, err
-		}
-		msgs = append(msgs, m)
-	}
-	return msgs, rows.Err()
+	return scanMessages(rows)
 }
 
 func (s *Server) SearchMessages(query, author, messageType, roomID, project, since, until string, limit int) ([]Message, error) {
@@ -571,13 +519,5 @@ func (s *Server) SearchMessagesByWorkItem(workItem, query, author, messageType, 
 	}
 	defer func() { _ = rows.Close() }()
 
-	var msgs []Message
-	for rows.Next() {
-		m, err := scanMessage(rows)
-		if err != nil {
-			return nil, err
-		}
-		msgs = append(msgs, m)
-	}
-	return msgs, rows.Err()
+	return scanMessages(rows)
 }
