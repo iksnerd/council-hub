@@ -328,7 +328,7 @@ Go MCP server (`mcp-server/`) + Phoenix LiveView UI (`ui/`) in one repo, one Doc
 - **v0.70.1**: the key server instructions (mention rule, `meta-feedback`, cluster reads) now come before the 2048-byte mark that gateways cut at; see [docs/gateways.md](docs/gateways.md).
 - **v0.70.2**: fixed a missing newline and an over-cap line in those instructions, and they now say how to quote list parameters.
 - **v0.71.0**: notes for mentions to names the node has never seen, resolving a room without a synthesis, and creating a room without a `repo`. Every tool now carries MCP annotations (read-only, destructive or additive), and tool descriptions are about 45% shorter (about 5k tokens less per session).
-- **v0.72.0**: the dashboard renders markdown with MDEx in place of the retired Earmark (stored XSS, no fix), and LiveView and plug are updated. `search_messages` filters by message tags, `pin_message` takes a `mode`, `update_room` reaches rooms owned by a peer, and the request log names the tool again.
+- **v0.72.1**: the dashboard renders markdown with MDEx in place of the retired Earmark (stored XSS, no fix), and LiveView and plug are updated. `search_messages` filters by message tags, `pin_message` takes a `mode`, `update_room` reaches rooms owned by a peer, and the request log names the tool again.
 
 Full history: [CHANGELOG.md](CHANGELOG.md).
 

@@ -77,7 +77,7 @@ func TestReadRoomIncludeLastNMarksPinned(t *testing.T) {
 		t.Fatalf("exactly one message should carry [pinned], got:\n%s", text)
 	}
 	idx := strings.Index(text, "[pinned]")
-	if !strings.Contains(text[idx:], "pinned body") || strings.Index(text[idx:], "plain body") >= 0 && strings.Index(text[idx:], "plain body") < strings.Index(text[idx:], "pinned body") {
+	if !strings.Contains(text[idx:], "pinned body") || strings.Contains(text[idx:], "plain body") && strings.Index(text[idx:], "plain body") < strings.Index(text[idx:], "pinned body") {
 		t.Errorf("marker should sit on the pinned message:\n%s", text)
 	}
 }

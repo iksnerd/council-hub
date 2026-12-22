@@ -6,6 +6,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+## [0.72.1] - 2026-12-22
+
+Carries everything under 0.72.0, which was tagged but published no Docker image: CI stopped on a lint finding in a test.
+
 ## [0.72.0] - 2026-12-22
 
 ### Security
