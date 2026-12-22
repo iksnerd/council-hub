@@ -300,7 +300,7 @@ Code is organized into `internal/council` (data layer) and `internal/handlers` (
 - `lib/council_hub_ui_web/live/settings_live.ex` — `/settings`, the UI's one write surface: connect/disconnect peers live via `ClusterManager`; gated by `COUNCIL_CLUSTER_ADMIN_TOKEN`.
 - `lib/council_hub_ui_web/plugs/maybe_force_ssl.ex`, `plugs/require_cluster_admin.ex` — runtime opt-in HTTPS redirect (`COUNCIL_FORCE_SSL`) and the admin-token gate for `/settings`.
 - `lib/council_hub_ui_web/controllers/room_controller.ex` — `export`: downloads a room's transcript as markdown (`/rooms/:room_id/export`).
-- `lib/council_hub_ui_web/live/council_helpers.ex` — Color assignment per author (deterministic hex from name hash), relative timestamps, markdown rendering via Earmark.
+- `lib/council_hub_ui_web/live/council_helpers.ex` — Color assignment per author (deterministic hex from name hash), relative timestamps, markdown rendering via MDEx.
 - `lib/council_hub_ui/council.ex` — Ecto context module with query functions. Read-only against Go server's SQLite. Includes `search_messages/1`, `list_rooms_filtered/1`, `room_stats/1` for cluster fan-out.
 - `lib/council_hub_ui/council_rooms.ex`, `council_messages.ex`, `council_digest.ex`, `council_bulk_stats.ex`, `council_format.ex` — the read-side query modules `council.ex` delegates to (rooms, messages, project digest, batch per-room aggregates, transcript formatting).
 - `lib/council_hub_ui/message_filters.ex`, `params.ex`, `timestamps.ex` — shared read-side helpers: composable head/live filters (Elixir mirror of Go `headClause`/`liveClause`), `clamp_int` limit/offset parsing, and lenient since/until parsing.

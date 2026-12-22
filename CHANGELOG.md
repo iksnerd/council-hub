@@ -6,6 +6,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+### Security
+- Dashboard dependencies with published advisories are updated: `phoenix_live_view` 1.2.16 to 1.2.17 (EEF-CVE-2026-134907, -147458, -144882) and `plug` 1.20.6 to 1.21.0 (EEF-CVE-2026-155471).
+- The dashboard renders markdown with MDEx instead of the retired Earmark (EEF-CVE-2026-48591, stored XSS, no fix). The HTML sanitizer still runs on the output. Raw HTML in a message now always shows as text. Bare `www.` addresses and email addresses become links, tables no longer need a leading pipe, and fenced code carries `class="language-x"`.
+
 ### Added
 - `pin_message` takes an optional `mode`: `pin`, `unpin` or `toggle` (default, the old behaviour). `pin` on an already-pinned message reports "already pinned" and `unpin` on an unpinned one reports "not pinned"; neither flips the state. The state check and the write share one lock. On a peer-owned room only `toggle` is forwarded; `pin` and `unpin` return an error that nothing was changed, because the forwarded call carries no mode.
 - `read_room(include_last_n)` marks the pinned message with `[pinned]` in its header, as transcripts mark pins.

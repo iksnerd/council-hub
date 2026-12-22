@@ -109,7 +109,7 @@ defmodule CouncilHubUiWeb.CouncilLivePollingTest do
       {:ok, view, html} = live(conn, "/rooms/mut-retract-room")
       # The rendered prose form — distinct from the raw content that also rides
       # along in the copy-button data attribute even after retraction.
-      rendered_prose = "<p>\nWithdraw me please</p>"
+      rendered_prose = "<p>Withdraw me please</p>"
       assert html =~ rendered_prose
 
       set_message_fields(msg.id,
