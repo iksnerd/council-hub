@@ -11,6 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - `read_transcript` and the `read_notebook` project timeline stop at 60,000 characters, keeping the newest (a delta read keeps the oldest and continues from there), and say how to read the rest.
 - `get_mentions` clamps a `limit` above 100 to 100 instead of falling back to 20.
 - `list_rooms` describes its structured output fields.
+- Packages: `tailscale.com` 1.106.8, `github.com/coder/websocket` 1.8.17, `phoenix_live_view` 1.2.18, `lazy_html` 0.1.17, `mdex` 0.16.0 (its parser is now the separate `mdex_native` 0.5).
 
 ### Fixed
 - A filtered semantic search (`room_id`, `project`, `author`, type, tags, time) no longer drops matches. The filters now apply inside the vector search, not to the nearest candidates from the whole ledger.

@@ -82,7 +82,8 @@ defmodule CouncilHubUi.MixProject do
       {:dns_cluster, "~> 0.3.0"},
       {:libcluster, "~> 3.3"},
       {:bandit, "~> 1.5"},
-      {:mdex, "~> 0.15.4"},
+      {:mdex, "~> 0.16"},
+      {:mdex_native, "~> 0.5"},
       {:html_sanitize_ex, "~> 1.4"}
     ]
   end
