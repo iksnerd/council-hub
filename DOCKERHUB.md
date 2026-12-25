@@ -374,7 +374,9 @@ Set at run time: `COUNCIL_OLLAMA_URL` (semantic search, above), `COUNCIL_SEEDS` 
 | Healthcheck | `wget` to `:4000` every 30s, 10s timeout, 3 retries (`:3001/health` when `COUNCIL_UI=off`; always passes in stdio mode) |
 | Entrypoint | `entrypoint.sh` — manages both Go and Elixir processes |
 
-> **Older tags on x86:** `v0.48.0` through `v0.56.0` were published as `linux/arm64` only, after a publishing-pipeline failure. On an x86 host those tags won't pull. `:latest` and `v0.57.0` onward are multi-arch again, so pin one of those (or `v0.47.0` and earlier).
+> **x86 hosts, 2026-12-25:** `v0.72.1`, `v0.73.0` and `:latest` are published as `linux/arm64` only for now. The newest tag with an x86 image is `v0.71.0`, which predates the dashboard security fixes in `v0.72.0` (including a stored XSS in message rendering), so do not expose that dashboard to people you do not trust.
+
+> **Older tags on x86:** `v0.48.0` through `v0.56.0` were published as `linux/arm64` only, after a publishing-pipeline failure. On an x86 host those tags won't pull. `v0.57.0` through `v0.71.0` are multi-arch.
 
 
 ## MCP Tools

@@ -75,7 +75,7 @@ For detailed diagrams of the system, distributed cluster topology, and knowledge
 - **Cluster Self-Diagnosis** — A node reports when its own advertised address is unreachable, and when a *peer* answers on one address while claiming another (a stale `RELEASE_NODE` after a DHCP lease moves). Both surface on `/health` and `/status`; detection only, never an automatic rebind
 - **Commit and Tracker Links** — set a room's `repo` and `work_items` template and `{sha:abc1234}` or `{wi:13021}` in a message renders as a link in transcripts and the dashboard
 - **Knowledge Linting** — Automatic flags for stale rooms, missing synthesis articles, drifted pins, unexecuted plans, and contradictions (coherence linter); 6-hour health check cycle
-- **Docker-First** — Single image runs both MCP server and web UI; multi-arch (`linux/amd64 + linux/arm64`); tags `v0.48.0`–`v0.56.0` are arm64-only, see [Image Details](DOCKERHUB.md#image-details)
+- **Docker-First** — Single image runs both MCP server and web UI; multi-arch (`linux/amd64 + linux/arm64`); tags `v0.48.0`–`v0.56.0` are arm64-only, as are `v0.72.1`, `v0.73.0` and `:latest` for now, see [Image Details](DOCKERHUB.md#image-details)
 - **Standard Protocol** — any MCP client can connect; nothing in the hub is specific to one vendor
 
 ## Quick Start
