@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -173,7 +174,7 @@ func (r *Registry) snapshotNotebook(notebookID string) (string, string) {
 	if dir == "" {
 		return "", "no snapshot: in-memory database has no archives directory"
 	}
-	text, err := r.outlineText(notebookID, 0, council.OutlineFilter{})
+	text, err := r.outlineText(notebookID, 0, council.OutlineFilter{}, taskLabelMax)
 	if err != nil {
 		return "", "snapshot failed: " + err.Error()
 	}
@@ -562,7 +563,9 @@ var notebookOutlineMaxChars = 60000
 // capOutline cuts text at the last complete entry (every entry ends with a
 // "*(entry ID)*" line) when it exceeds the cap; under the cap it is unchanged.
 // omittedChars is zero exactly when nothing was cut.
-func capOutline(text string) (capped string, omittedChars int) {
+// inUse names the narrowing arguments the call already passed, so the notice
+// does not suggest them again.
+func capOutline(text string, inUse ...string) (capped string, omittedChars int) {
 	if utf8.RuneCountInString(text) <= notebookOutlineMaxChars {
 		return text, 0
 	}
@@ -580,8 +583,18 @@ func capOutline(text string) (capped string, omittedChars int) {
 		cut = cut[:i+3]
 	}
 	omittedChars = utf8.RuneCountInString(text) - utf8.RuneCountInString(cut)
-	return fmt.Sprintf("%s\n[truncated: output passed %d characters; %d characters omitted. Retry with level=1 and status=open, or narrow with search, project or limit.]\n",
-		cut, notebookOutlineMaxChars, omittedChars), omittedChars
+	var retry []string
+	for _, arg := range []string{"level=1", "status=open"} {
+		if name, _, _ := strings.Cut(arg, "="); !slices.Contains(inUse, name) {
+			retry = append(retry, arg)
+		}
+	}
+	hint := "Narrow with search, project, owner or limit."
+	if len(retry) > 0 {
+		hint = "Retry with " + strings.Join(retry, " and ") + ", or narrow with search, project, owner or limit."
+	}
+	return fmt.Sprintf("%s\n[truncated: output passed %d characters; %d characters omitted. %s]\n",
+		cut, notebookOutlineMaxChars, omittedChars, hint), omittedChars
 }
 
 // renderOutline serves read_notebook(notebook_id=...): the curated outline
@@ -627,11 +640,23 @@ func (r *Registry) renderOutline(notebookID string, level int, f council.Outline
 	if err := r.Server.EnsureCurrentWorkNotebook(notebookID); err != nil {
 		return textResult(fmt.Sprintf("Error: %s", err.Error()))
 	}
-	text, err := r.outlineText(notebookID, level, f)
+	text, err := r.outlineText(notebookID, level, f, taskLabelMax)
+	// A clipped read that still does not fit gets shorter task labels before
+	// anything is cut.
+	if err == nil && level > 0 && utf8.RuneCountInString(text) > notebookOutlineMaxChars {
+		text, err = r.outlineText(notebookID, level, f, tightTaskLabelMax)
+	}
 	if err != nil {
 		return textResult(fmt.Sprintf("Error: %s", err.Error()))
 	}
-	capped, omittedChars := capOutline(text)
+	var inUse []string
+	if level > 0 {
+		inUse = append(inUse, "level")
+	}
+	if f.Status != "" {
+		inUse = append(inUse, "status")
+	}
+	capped, omittedChars := capOutline(text, inUse...)
 	result, output, err := textResult(capped)
 	if omittedChars > 0 {
 		result.Meta = mcp.Meta{"truncated": true, "omitted_chars": omittedChars, "cap": notebookOutlineMaxChars}
@@ -641,7 +666,7 @@ func (r *Registry) renderOutline(notebookID string, level int, f council.Outline
 
 // outlineText renders a notebook outline as markdown (also used for the
 // pre-delete snapshot). f narrows the work items shown; see council.OutlineFilter.
-func (r *Registry) outlineText(notebookID string, level int, f council.OutlineFilter) (string, error) {
+func (r *Registry) outlineText(notebookID string, level int, f council.OutlineFilter, labelMax int) (string, error) {
 	status := f.Status
 	notebook, entries, err := r.Server.GetOutlineFiltered(notebookID, f)
 	if err != nil {
@@ -745,28 +770,40 @@ func (r *Registry) outlineText(notebookID string, level int, f council.OutlineFi
 		}
 	}
 
+	if len(inFlight) > 0 && statusWanted(status, "open") {
+		fmt.Fprintf(&b, "\n## 🔄 In flight (%d)\n", len(inFlight))
+		// A shortened outline names the paused rooms on one line.
+		var paused []string
+		for _, e := range inFlight {
+			if labelMax < taskLabelMax && e.RefFound && e.RefStatus == "paused" {
+				paused = append(paused, e.RefID)
+				continue
+			}
+			renderRoomRef(&b, e, level)
+		}
+		if len(paused) > 0 {
+			fmt.Fprintf(&b, "\nPaused (%d): %s\n*read_notebook search=<room id> gives one in full.*\n", len(paused), strings.Join(paused, ", "))
+		}
+	}
+	if labelMax < taskLabelMax && len(doingTasks)+len(openTasks)+len(doneTasks) > 0 {
+		b.WriteString("\n*Task labels shortened to fit; read_notebook entry_id=<entry> gives one in full.*\n")
+	}
 	if len(doingTasks) > 0 && statusWanted(status, "doing") {
 		fmt.Fprintf(&b, "\n## 🔄 In progress (%d)\n", len(doingTasks))
 		for _, e := range doingTasks {
-			renderTask(&b, e, level, today, now)
+			renderTask(&b, e, level, labelMax, today, now)
 		}
 	}
 	if len(openTasks) > 0 && statusWanted(status, "open") {
 		fmt.Fprintf(&b, "\n## ☐ Open (%d)\n", len(openTasks))
 		for _, e := range openTasks {
-			renderTask(&b, e, level, today, now)
+			renderTask(&b, e, level, labelMax, today, now)
 		}
 	}
 	if len(doneTasks) > 0 && statusWanted(status, "done") {
 		fmt.Fprintf(&b, "\n## ☑ Done (%d)\n", len(doneTasks))
 		for _, e := range doneTasks {
-			renderTask(&b, e, level, today, now)
-		}
-	}
-	if len(inFlight) > 0 && statusWanted(status, "open") {
-		fmt.Fprintf(&b, "\n## 🔄 In flight (%d)\n", len(inFlight))
-		for _, e := range inFlight {
-			renderRoomRef(&b, e, level)
+			renderTask(&b, e, level, labelMax, today, now)
 		}
 	}
 	if len(doneRooms) > 0 && statusWanted(status, "done") {
@@ -813,7 +850,7 @@ func renderRoomRef(b *strings.Builder, e council.OutlineEntry, level int) {
 // renderTask writes one checklist item — a markdown checkbox carrying the task
 // label and its addressable entry ID (so it can be started, checked, or edited).
 // The box reflects status: [ ] open, [~] doing, [x] done.
-func renderTask(b *strings.Builder, e council.OutlineEntry, level int, today string, now time.Time) {
+func renderTask(b *strings.Builder, e council.OutlineEntry, level, labelMax int, today string, now time.Time) {
 	box := "[ ]"
 	switch e.Status {
 	case "done":
@@ -823,8 +860,12 @@ func renderTask(b *strings.Builder, e council.OutlineEntry, level int, today str
 	}
 	label := strings.ReplaceAll(strings.TrimSpace(e.Prose), "\n", " ")
 	if level > 0 {
-		if clipped, ok := clipTaskLabel(label); ok {
-			label = clipped + fmt.Sprintf(" (clipped; read_notebook entry_id=%s for the full text)", e.ID)
+		if clipped, ok := clipTaskLabel(label, labelMax); ok {
+			label = clipped
+			// Shortened outlines say this once, above the tasks.
+			if labelMax == taskLabelMax {
+				label += fmt.Sprintf(" (clipped; read_notebook entry_id=%s for the full text)", e.ID)
+			}
 		}
 	}
 	fmt.Fprintf(b, "- %s %s%s *(entry %s)*\n", box, label, taskMeta(e, today, now), e.ID)
@@ -881,15 +922,20 @@ func clipLabel(s string) string {
 
 const clipLabelMax = 140
 
-// clipTaskLabel clips a task label at a word boundary near taskLabelMax bytes.
+// clipTaskLabel clips a task label at a word boundary near max bytes.
 // Unlike clipLabel it does not stop at the first sentence: a task is one line
 // of state ("SHIPPED ... REMAINS ..."), and the part that matters is often
 // after the first full stop. ok reports whether the label was clipped.
-func clipTaskLabel(s string) (string, bool) {
-	return clipAtWord(s, taskLabelMax)
+func clipTaskLabel(s string, max int) (string, bool) {
+	return clipAtWord(s, max)
 }
 
-const taskLabelMax = 400
+// taskLabelMax is the clipped task label length; tightTaskLabelMax replaces it
+// when a clipped outline would still pass notebookOutlineMaxChars.
+const (
+	taskLabelMax      = 400
+	tightTaskLabelMax = 150
+)
 
 // clipAtWord cuts s to at most max bytes, at the last space in the back half
 // when there is one, and appends an ellipsis. ok is false when s already fits.
