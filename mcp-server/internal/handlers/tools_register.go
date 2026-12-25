@@ -226,7 +226,7 @@ func (r *Registry) RegisterTools() {
 	// Only expose semantic param when an embedding provider is configured.
 	// Avoids agents wasting turns on a feature that will return an error.
 	if r.Server.Embedder != nil {
-		searchProps["semantic"] = prop("boolean", "true for vector similarity search instead of keywords. Requires COUNCIL_OLLAMA_URL.")
+		searchProps["semantic"] = prop("boolean", "true: search by meaning only. false: keywords only. Omit: keywords, plus matches by meaning when keywords find under 5.")
 	}
 	mcp.AddTool(r.Server.MCP, &mcp.Tool{
 		Name:        "search_messages",

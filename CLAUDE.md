@@ -258,6 +258,7 @@ Code is organized into `internal/council` (data layer) and `internal/handlers` (
 - `internal/handlers/cluster_mentions.go` — `handleGetMentionsCluster` (cluster-wide `get_mentions` fan-out) and `clusterNodeCount`, the cached peer-count probe against Phoenix.
 - `internal/handlers/timefmt.go` — `utcStamp`/`utcStampMinute`: render stored timestamps as ISO-8601 with an explicit `Z`.
 - `internal/handlers/validation_hints.go` — `installValidationHints`: receiving middleware that rewrites the SDK's bare unknown-parameter rejection to name the tool's accepted parameters and the closest spelling.
+- `internal/handlers/search_widen.go` — the extra rows `search_messages` adds when keywords find under 5 (by meaning, else any word); `output_cap.go` holds the 60,000-character budget for long reads.
 - `internal/handlers/handler_message_query.go` — `search_messages` (FTS5 + optional semantic, cluster-wide by default via `routeClusterRead`), `get_messages`, `get_mentions`.
 - `internal/handlers/handler_message_write.go` — `post_to_room` (optional `workspace` records the poster's working tree and warns when another participant is in it — recorded locally even when the message proxies to a peer-owned room), `update_message`, `delete_messages`, `fork_thread`.
 - `internal/handlers/handler_message_annotate.go` — `pin_message` (forwards to the owning node when the room is peer-owned, via `cluster_pin.go`'s `/api/internal/pin_message`; a 404/405 from a peer on the previous release reads "nothing was changed"), `react_to_message`.

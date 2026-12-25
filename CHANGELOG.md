@@ -6,6 +6,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+### Changed
+- `search_messages` looks further when keywords find fewer than 5 messages: by meaning when an embedder is configured, else by any word when nothing matched. The extra rows are labelled; `semantic=false` turns this off.
+- `read_transcript` and the `read_notebook` project timeline stop at 60,000 characters, keeping the newest (a delta read keeps the oldest and continues from there), and say how to read the rest.
+- `get_mentions` clamps a `limit` above 100 to 100 instead of falling back to 20.
+- `list_rooms` describes its structured output fields.
+
 ### Fixed
 - A filtered semantic search (`room_id`, `project`, `author`, type, tags, time) no longer drops matches. The filters now apply inside the vector search, not to the nearest candidates from the whole ledger.
 - `search_messages` with `semantic=true` and `cluster_wide=true` honours `summary_only` and the 300-character snippet limit instead of returning full bodies.

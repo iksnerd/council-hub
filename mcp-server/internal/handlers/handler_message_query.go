@@ -136,36 +136,21 @@ func (r *Registry) handleSearchMessages(ctx context.Context, req *mcp.CallToolRe
 		return nil, ToolOutput{}, err
 	}
 
+	shown := make(map[string]bool, len(messages))
+	for _, m := range messages {
+		shown[m.ID] = true
+	}
+	wider := r.widenSearch(args, effectiveRoomIDs, shown)
+
 	if len(messages) == 0 {
-		return msg(localNote + relatedNote + "No messages found matching the given filters.")
+		return msg(localNote + relatedNote + "No messages found matching the given filters.\n" + wider)
 	}
 
 	var b strings.Builder
 	b.WriteString(localNote + relatedNote)
 	fmt.Fprintf(&b, "Found %d message(s):\n\n", len(messages))
-
-	if args.SummaryOnly == "true" {
-		for _, m := range messages {
-			ts := m.Timestamp.Format("2006-01-02 15:04")
-			excerpt := council.DisplayContent(m)
-			excerpt = council.TruncateRunes(excerpt, excerptLimit(args.ExcerptChars), " ", 80)
-			// Replace newlines in excerpt for single-line display
-			excerpt = strings.ReplaceAll(excerpt, "\n", " ")
-			// Full ID: this is the designated lookup surface for get_messages, so
-			// the id printed here must be pastable directly into it — an 8-char
-			// prefix can collide with other messages from the same ~65s window.
-			fmt.Fprintf(&b, "- #%s | %s | %s | %s | %s | %s\n", m.ID, ts, m.Author, m.RoomID, m.MessageType, excerpt)
-		}
-	} else {
-		for _, m := range messages {
-			ts := m.Timestamp.Format("2006-01-02 15:04:05")
-			snippet := council.DisplayContent(m)
-			if args.FullContent != "true" {
-				snippet = council.TruncateRunes(snippet, 300, "", 0)
-			}
-			fmt.Fprintf(&b, "- **#%s** [%s] %s in **%s** (%s):\n  %s\n\n", m.ID, ts, m.Author, m.RoomID, m.MessageType, snippet)
-		}
-	}
+	writeSearchRows(&b, args, messages)
+	b.WriteString(wider)
 
 	return msg(b.String())
 }
@@ -351,8 +336,11 @@ func (r *Registry) handleGetMentions(ctx context.Context, req *mcp.CallToolReque
 
 	limit := intParam(args.Limit, 20)
 
-	if limit <= 0 || limit > 100 {
+	if limit <= 0 {
 		limit = 20
+	}
+	if limit > 100 {
+		limit = 100
 	}
 	if args.Ack == "true" {
 		return r.handleGetMentionsAck(args, limit)

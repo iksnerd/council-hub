@@ -66,11 +66,17 @@ func (s *Server) deleteVectorsLocked(table string, ids []string) {
 
 // SearchMessagesSemantic finds messages similar to the query vector.
 func (s *Server) SearchMessagesSemantic(query string, roomID, project, author, messageType, tags, since, until string, limit int) ([]Message, error) {
+	return s.SearchMessagesSemanticContext(context.Background(), query, roomID, project, author, messageType, tags, since, until, limit)
+}
+
+// SearchMessagesSemanticContext is SearchMessagesSemantic with a deadline on the
+// embedding call.
+func (s *Server) SearchMessagesSemanticContext(ctx context.Context, query string, roomID, project, author, messageType, tags, since, until string, limit int) ([]Message, error) {
 	if s.Embedder == nil {
 		return nil, fmt.Errorf("semantic search unavailable: no embedder configured")
 	}
 
-	queryVec, err := s.Embedder.Embed(context.Background(), query)
+	queryVec, err := s.Embedder.Embed(ctx, query)
 	if err != nil {
 		if strings.Contains(err.Error(), "still be loading") {
 			return nil, fmt.Errorf("semantic search temporarily unavailable: embedding model is loading into memory — try again in a few seconds")
