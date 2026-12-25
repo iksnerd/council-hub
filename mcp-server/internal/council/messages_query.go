@@ -487,6 +487,16 @@ func timeRangeClause(since, until string) (string, []any) {
 // exact and case-sensitive (instr, not LIKE, so "_" in an id is not a wildcard);
 // spelling variants in free text are deliberately not matched.
 func (s *Server) SearchMessagesByWorkItem(workItem, query, author, messageType, tags, roomID, project, since, until string, limit int) ([]Message, error) {
+	return s.searchMessages(" AND ", workItem, query, author, messageType, tags, roomID, project, since, until, limit)
+}
+
+// SearchMessagesAnyWord matches messages holding at least one word of the query,
+// best ranked first.
+func (s *Server) SearchMessagesAnyWord(query, author, messageType, tags, roomID, project, since, until string, limit int) ([]Message, error) {
+	return s.searchMessages(" OR ", "", query, author, messageType, tags, roomID, project, since, until, limit)
+}
+
+func (s *Server) searchMessages(op, workItem, query, author, messageType, tags, roomID, project, since, until string, limit int) ([]Message, error) {
 	// Search surfaces only current, live nodes: head revisions, never retracted
 	// tombstones. Old revisions linger in the FTS index but are filtered here.
 	where := `WHERE 1=1 AND ` + liveClause("m")
@@ -505,7 +515,7 @@ func (s *Server) SearchMessagesByWorkItem(workItem, query, author, messageType, 
 		}
 		if len(terms) > 0 {
 			where += ` AND messages_fts MATCH ?`
-			args = append(args, strings.Join(terms, " AND "))
+			args = append(args, strings.Join(terms, op))
 			orderBy = `ORDER BY bm25(messages_fts), m.timestamp DESC`
 		}
 	}

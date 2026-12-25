@@ -66,11 +66,17 @@ func (s *Server) deleteVectorsLocked(table string, ids []string) {
 
 // SearchMessagesSemantic finds messages similar to the query vector.
 func (s *Server) SearchMessagesSemantic(query string, roomID, project, author, messageType, tags, since, until string, limit int) ([]Message, error) {
+	return s.SearchMessagesSemanticContext(context.Background(), query, roomID, project, author, messageType, tags, since, until, limit)
+}
+
+// SearchMessagesSemanticContext is SearchMessagesSemantic with a deadline on the
+// embedding call.
+func (s *Server) SearchMessagesSemanticContext(ctx context.Context, query string, roomID, project, author, messageType, tags, since, until string, limit int) ([]Message, error) {
 	if s.Embedder == nil {
 		return nil, fmt.Errorf("semantic search unavailable: no embedder configured")
 	}
 
-	queryVec, err := s.Embedder.Embed(context.Background(), query)
+	queryVec, err := s.Embedder.Embed(ctx, query)
 	if err != nil {
 		if strings.Contains(err.Error(), "still be loading") {
 			return nil, fmt.Errorf("semantic search temporarily unavailable: embedding model is loading into memory — try again in a few seconds")
@@ -87,11 +93,34 @@ func (s *Server) SearchMessagesSemantic(query string, roomID, project, author, m
 		limit = 20
 	}
 
-	// First: get candidate message IDs from vector search (wider net)
-	candidateLimit := limit * 3
+	// The filters go inside the vector search: applied to its results afterwards,
+	// they silently drop every match outside the globally nearest candidates.
+	// Surface only current, live nodes: head revisions, never retracted tombstones.
+	filter := liveClause("m")
+	var filterArgs []any
+	roomSQL, roomArgs := roomFilterClause(roomID)
+	filter += roomSQL
+	filterArgs = append(filterArgs, roomArgs...)
+	fieldSQL, fieldArgs := authorTypeTagsClause(author, messageType, tags)
+	filter += fieldSQL
+	filterArgs = append(filterArgs, fieldArgs...)
+
+	// A subquery rather than a JOIN: messageColumns is unqualified, and rooms also
+	// has an `id` column, so joining made every project-filtered search fail with
+	// "ambiguous column name: id".
+	if project != "" {
+		filter += ` AND m.room_id IN (SELECT id FROM rooms WHERE project = ?)`
+		filterArgs = append(filterArgs, normalizeProject(project))
+	}
+	timeSQL, timeArgs := timeRangeClause(since, until)
+	filter += timeSQL
+	filterArgs = append(filterArgs, timeArgs...)
+
+	vecArgs := append([]any{serialized, limit}, filterArgs...)
 	vecRows, err := s.DB.Query(
-		`SELECT message_id, distance FROM message_vectors WHERE embedding MATCH ? ORDER BY distance LIMIT ?`,
-		serialized, candidateLimit,
+		`SELECT message_id, distance FROM message_vectors WHERE embedding MATCH ? AND k = ?
+		 AND message_id IN (SELECT m.id FROM messages m WHERE `+filter+`)`,
+		vecArgs...,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("vector search: %w", err)
@@ -109,34 +138,18 @@ func (s *Server) SearchMessagesSemantic(query string, roomID, project, author, m
 		candidateIDs = append(candidateIDs, id)
 		distances[id] = dist
 	}
+	if err := vecRows.Err(); err != nil {
+		return nil, fmt.Errorf("vector search: %w", err)
+	}
+	// Release the only connection before the next query (SetMaxOpenConns(1)).
+	_ = vecRows.Close()
 
 	if len(candidateIDs) == 0 {
 		return nil, nil
 	}
 
-	// Second: fetch full messages with filters applied
 	placeholders, args := inClause(candidateIDs)
-
-	// Surface only current, live nodes: head revisions, never retracted tombstones.
-	where := fmt.Sprintf(`WHERE m.id IN (%s) AND `+liveClause("m"), placeholders)
-
-	roomSQL, roomArgs := roomFilterClause(roomID)
-	where += roomSQL
-	args = append(args, roomArgs...)
-	fieldSQL, fieldArgs := authorTypeTagsClause(author, messageType, tags)
-	where += fieldSQL
-	args = append(args, fieldArgs...)
-
-	// A subquery rather than a JOIN: messageColumns is unqualified, and rooms also
-	// has an `id` column, so joining made every project-filtered search fail with
-	// "ambiguous column name: id".
-	if project != "" {
-		where += ` AND m.room_id IN (SELECT id FROM rooms WHERE project = ?)`
-		args = append(args, normalizeProject(project))
-	}
-	timeSQL, timeArgs := timeRangeClause(since, until)
-	where += timeSQL
-	args = append(args, timeArgs...)
+	where := fmt.Sprintf(`WHERE m.id IN (%s)`, placeholders)
 
 	q := fmt.Sprintf(`SELECT %s FROM messages m %s`, messageColumns, where)
 	rows, err := s.DB.Query(q, args...)
@@ -154,11 +167,7 @@ func (s *Server) SearchMessagesSemantic(query string, roomID, project, author, m
 		messages = append(messages, m)
 	}
 
-	// Sort by distance (closest first), then truncate to limit
 	sortByDistance(messages, distances)
-	if len(messages) > limit {
-		messages = messages[:limit]
-	}
 
 	return messages, nil
 }

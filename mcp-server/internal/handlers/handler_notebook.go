@@ -114,19 +114,34 @@ func (r *Registry) handleReadNotebook(ctx context.Context, req *mcp.CallToolRequ
 		return msg(fmt.Sprintf("No notebook entries for project '%s' with types %s. Rooms exist but no messages match — try types=message or a wider time window.", args.Project, describeNotebookTypes(types)))
 	}
 
-	var b strings.Builder
-	fmt.Fprintf(&b, "# Notebook — %s\n", args.Project)
-	fmt.Fprintf(&b, "**Types:** %s | **Entries:** %d", describeNotebookTypes(types), len(entries))
-	if args.Since != "" || args.Until != "" {
-		fmt.Fprintf(&b, " | **Window:** %s → %s", orStr(args.Since, "…"), orStr(args.Until, "…"))
+	ids := newRoomIDCache(r.Server)
+	conns := r.noteConnections(entries)
+	total := len(entries)
+	// render writes the newest k entries.
+	render := func(k int) string {
+		shown := entries[total-k:]
+		var b strings.Builder
+		fmt.Fprintf(&b, "# Notebook — %s\n", args.Project)
+		fmt.Fprintf(&b, "**Types:** %s | **Entries:** %d", describeNotebookTypes(types), k)
+		if args.Since != "" || args.Until != "" {
+			fmt.Fprintf(&b, " | **Window:** %s → %s", orStr(args.Since, "…"), orStr(args.Until, "…"))
+		}
+		b.WriteString("\n---\n")
+		if k < total {
+			fmt.Fprintf(&b, "*%d older entry(ies) omitted to fit %d characters; read them with until=%s.*\n",
+				total-k, outputMaxChars, shown[0].Timestamp.Format("2006-01-02T15:04:05"))
+		}
+		writeNotebookEntries(&b, ids, shown, conns)
+		return b.String()
 	}
-	b.WriteString("\n---\n")
-	writeNotebookEntries(&b, newRoomIDCache(r.Server), entries, r.noteConnections(entries))
+
+	var b strings.Builder
+	b.WriteString(render(fitCount(total, outputMaxChars, render)))
 
 	// Structured JSON footer for machine-parseable cursor tracking (same shape
 	// as read_transcript's after_id mode).
-	latest := entries[len(entries)-1].ID
-	fmt.Fprintf(&b, "\n```json\n{\"latest_message_id\":\"%s\",\"entry_count\":%d}\n```\n", latest, len(entries))
+	latest := entries[total-1].ID
+	fmt.Fprintf(&b, "\n```json\n{\"latest_message_id\":\"%s\",\"entry_count\":%d}\n```\n", latest, total)
 
 	r.appendNotebookList(&b, args.Project)
 

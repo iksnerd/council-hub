@@ -262,20 +262,20 @@ type ToolOutput struct {
 // ListedRoom is one row of list_rooms' structured output, built from the same
 // data the markdown renderer prints.
 type ListedRoom struct {
-	ID            string   `json:"id"`
-	Topic         string   `json:"topic"`
-	Status        string   `json:"status"`
-	Project       string   `json:"project"`
-	Tags          []string `json:"tags"`
-	RelatedRooms  []string `json:"related_rooms"`
-	PinnedExcerpt string   `json:"pinned_excerpt,omitempty"`
-	SourceNode    string   `json:"source_node,omitempty"`
-	Updated       string   `json:"updated,omitempty"`
+	ID            string   `json:"id" jsonschema:"Room id"`
+	Topic         string   `json:"topic" jsonschema:"What the room is about"`
+	Status        string   `json:"status" jsonschema:"active, paused or resolved"`
+	Project       string   `json:"project" jsonschema:"Project grouping"`
+	Tags          []string `json:"tags" jsonschema:"Room labels, including linter flags"`
+	RelatedRooms  []string `json:"related_rooms" jsonschema:"Linked room ids"`
+	PinnedExcerpt string   `json:"pinned_excerpt,omitempty" jsonschema:"Start of the pinned message"`
+	SourceNode    string   `json:"source_node,omitempty" jsonschema:"Cluster node that holds the room"`
+	Updated       string   `json:"updated,omitempty" jsonschema:"Last change to the room record; verbose only"`
 	// ArchivedAt is when archive_room last wrote the transcript file; empty if never.
-	ArchivedAt string `json:"archived_at,omitempty"`
+	ArchivedAt string `json:"archived_at,omitempty" jsonschema:"When the transcript was last archived"`
 	// LastActivity is the newest message's time; unlike Updated, archiving and
 	// status changes do not move it.
-	LastActivity string `json:"last_activity,omitempty"`
+	LastActivity string `json:"last_activity,omitempty" jsonschema:"Time of the newest message"`
 }
 
 // compactListedRooms drops the field only verbose=true carries (updated), so
@@ -292,9 +292,9 @@ func compactListedRooms(rows []ListedRoom) []ListedRoom {
 // resolved rooms the default view hid (on a cluster read, the distinct resolved
 // rooms across reachable nodes).
 type ListRoomsOutput struct {
-	Rooms           []ListedRoom `json:"rooms"`
-	Warnings        []string     `json:"warnings"`
-	OmittedResolved int          `json:"omitted_resolved"`
+	Rooms           []ListedRoom `json:"rooms" jsonschema:"Matching rooms"`
+	Warnings        []string     `json:"warnings" jsonschema:"Unreachable nodes and other partial-result notes"`
+	OmittedResolved int          `json:"omitted_resolved" jsonschema:"Resolved rooms hidden by the default view"`
 }
 
 // newListRoomsOutput guarantees non-nil slices so they serialize as [] and

@@ -82,38 +82,14 @@ func (r *Registry) handleSearchMessages(ctx context.Context, req *mcp.CallToolRe
 			return res, out, err
 		}
 	}
+	// Semantic search uses sqlite-vec, which is local-only (the Phoenix fan-out
+	// cannot do vector search), so cluster_wide falls through to the local path.
+	var localNote string
 	if args.ClusterWide == "true" {
-		if args.Semantic == "true" {
-			// Semantic search uses sqlite-vec which is local-only; the Phoenix
-			// cluster fan-out path uses Elixir LIKE queries and cannot do vector
-			// search. Fall back to local semantic search with a warning.
-			msg := textResult
-			if args.Query == "" {
-				return msg("Error: query is required for semantic search.")
-			}
-			effectiveRoomIDs := args.RoomIDs
-			if args.RoomID != "" && args.RoomIDs == "" {
-				effectiveRoomIDs = args.RoomID
-			}
-			limit := intParam(args.Limit, 20)
-			messages, err := r.Server.SearchMessagesSemantic(args.Query, effectiveRoomIDs, args.Project, args.Author, args.MessageType, args.Tags, args.Since, args.Until, limit)
-			if err != nil {
-				return msg(fmt.Sprintf("Error: semantic search unavailable — %s", err.Error()))
-			}
-			var b strings.Builder
-			b.WriteString("Note: semantic search is local-only (cluster_wide ignored — vector search requires sqlite-vec, not available on remote nodes).\n\n")
-			if len(messages) == 0 {
-				b.WriteString("No messages found matching the given filters.")
-			} else {
-				fmt.Fprintf(&b, "Found %d message(s):\n\n", len(messages))
-				semIDs := newRoomIDCache(r.Server)
-				for _, m := range messages {
-					fmt.Fprintf(&b, "**[#%s %s] %s (%s):** %s\n\n", semIDs.Of(m.RoomID, m.ID), m.Timestamp.Format("2006-01-02"), m.Author, m.MessageType, council.DisplayContent(m))
-				}
-			}
-			return msg(b.String())
+		if args.Semantic != "true" {
+			return r.handleSearchMessagesCluster(args)
 		}
-		return r.handleSearchMessagesCluster(args)
+		localNote = "Note: semantic search is local-only (cluster_wide ignored — vector search requires sqlite-vec, not available on remote nodes).\n\n"
 	}
 
 	msg := textResult
@@ -149,6 +125,9 @@ func (r *Registry) handleSearchMessages(ctx context.Context, req *mcp.CallToolRe
 			return msg("Error: query is required for semantic search.")
 		}
 		messages, err = r.Server.SearchMessagesSemantic(args.Query, effectiveRoomIDs, args.Project, args.Author, args.MessageType, args.Tags, args.Since, args.Until, limit)
+		if err != nil {
+			return msg(fmt.Sprintf("Error: semantic search unavailable — %s", err.Error()))
+		}
 	} else {
 		messages, err = r.Server.SearchMessagesByWorkItem(args.WorkItem, args.Query, args.Author, args.MessageType, args.Tags, effectiveRoomIDs, args.Project, args.Since, args.Until, limit)
 	}
@@ -157,40 +136,21 @@ func (r *Registry) handleSearchMessages(ctx context.Context, req *mcp.CallToolRe
 		return nil, ToolOutput{}, err
 	}
 
+	shown := make(map[string]bool, len(messages))
+	for _, m := range messages {
+		shown[m.ID] = true
+	}
+	wider := r.widenSearch(args, effectiveRoomIDs, shown)
+
 	if len(messages) == 0 {
-		noResult := "No messages found matching the given filters."
-		if relatedNote != "" {
-			noResult = relatedNote + noResult
-		}
-		return msg(noResult)
+		return msg(localNote + relatedNote + "No messages found matching the given filters.\n" + wider)
 	}
 
 	var b strings.Builder
-	b.WriteString(relatedNote)
+	b.WriteString(localNote + relatedNote)
 	fmt.Fprintf(&b, "Found %d message(s):\n\n", len(messages))
-
-	if args.SummaryOnly == "true" {
-		for _, m := range messages {
-			ts := m.Timestamp.Format("2006-01-02 15:04")
-			excerpt := council.DisplayContent(m)
-			excerpt = council.TruncateRunes(excerpt, excerptLimit(args.ExcerptChars), " ", 80)
-			// Replace newlines in excerpt for single-line display
-			excerpt = strings.ReplaceAll(excerpt, "\n", " ")
-			// Full ID: this is the designated lookup surface for get_messages, so
-			// the id printed here must be pastable directly into it — an 8-char
-			// prefix can collide with other messages from the same ~65s window.
-			fmt.Fprintf(&b, "- #%s | %s | %s | %s | %s | %s\n", m.ID, ts, m.Author, m.RoomID, m.MessageType, excerpt)
-		}
-	} else {
-		for _, m := range messages {
-			ts := m.Timestamp.Format("2006-01-02 15:04:05")
-			snippet := council.DisplayContent(m)
-			if args.FullContent != "true" {
-				snippet = council.TruncateRunes(snippet, 300, "", 0)
-			}
-			fmt.Fprintf(&b, "- **#%s** [%s] %s in **%s** (%s):\n  %s\n\n", m.ID, ts, m.Author, m.RoomID, m.MessageType, snippet)
-		}
-	}
+	writeSearchRows(&b, args, messages)
+	b.WriteString(wider)
 
 	return msg(b.String())
 }
@@ -376,8 +336,11 @@ func (r *Registry) handleGetMentions(ctx context.Context, req *mcp.CallToolReque
 
 	limit := intParam(args.Limit, 20)
 
-	if limit <= 0 || limit > 100 {
+	if limit <= 0 {
 		limit = 20
+	}
+	if limit > 100 {
+		limit = 100
 	}
 	if args.Ack == "true" {
 		return r.handleGetMentionsAck(args, limit)

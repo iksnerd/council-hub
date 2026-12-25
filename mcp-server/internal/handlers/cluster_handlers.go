@@ -824,6 +824,7 @@ func (r *Registry) handleSearchMessagesCluster(args SearchMessagesInput) (*mcp.C
 		b.WriteString("No messages found matching the given filters (cluster-wide).")
 		b.WriteString("\n\nNote: message bodies are node-local — each node only matches against its own messages, and remote nodes fall back to keyword (not semantic) matching. An empty cluster result is not proof that nothing matches; try a node-local search or different terms.")
 		formatClusterWarnings(&b, warnings)
+		b.WriteString(r.widenClusterSearch(args, nil))
 		return msg(b.String())
 	}
 
@@ -831,7 +832,28 @@ func (r *Registry) handleSearchMessagesCluster(args SearchMessagesInput) (*mcp.C
 	if droppedPeerRows > 0 {
 		truncationNote = fmt.Sprintf("%d more keyword match(es) from peers not shown (limit %d); raise limit or narrow the query.\n", droppedPeerRows, searchLimit)
 	}
-	return r.renderClusterSearch(args, results, warnings, truncationNote)
+	res, out, err := r.renderClusterSearch(args, results, warnings, truncationNote)
+	if err != nil {
+		return res, out, err
+	}
+	if wider := r.widenClusterSearch(args, results); wider != "" {
+		return msg(toolResultText(res) + wider)
+	}
+	return res, out, nil
+}
+
+// widenClusterSearch is widenSearch over this node, after a cluster-wide keyword
+// search that found little.
+func (r *Registry) widenClusterSearch(args SearchMessagesInput, results []ClusterSearchResult) string {
+	shown := make(map[string]bool, len(results))
+	for _, m := range results {
+		shown[m.ID] = true
+	}
+	roomIDs := args.RoomIDs
+	if roomIDs == "" {
+		roomIDs = args.RoomID
+	}
+	return r.widenSearch(args, roomIDs, shown)
 }
 
 // localThenPeerRows puts every peer row after the local ones, each side in the
