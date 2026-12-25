@@ -1,3 +1,3 @@
 package council
 
-const Version = "0.72.1"
+const Version = "0.73.0"

@@ -6,6 +6,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+## [0.73.0] - 2026-12-25
+
+### Security
+- `golang.org/x/net` 0.62.0 to 0.64.0 (GO-2026-7051, excessive CPU use in `net/http`).
+
 ### Changed
 - `search_messages` looks further when keywords find fewer than 5 messages: by meaning when an embedder is configured, else by any word when nothing matched. The extra rows are labelled; `semantic=false` turns this off.
 - `read_transcript` and the `read_notebook` project timeline stop at 60,000 characters, keeping the newest (a delta read keeps the oldest and continues from there), and say how to read the rest.
